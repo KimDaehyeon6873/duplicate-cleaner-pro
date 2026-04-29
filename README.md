@@ -1,4 +1,4 @@
-# Duplicate Cleaner Pro v2.3 + v3 (Qt) scaffold
+# Duplicate Cleaner Pro v3
 
 ## 🚀 고성능 중복 파일 제거 프로그램 (Tkinter GUI)
 
@@ -107,15 +107,54 @@ uv run duplicate_cleaner_pro.py     # 또는 duplicate_cleaner_qt.py
 
 * [x] **(v2)** 안전한 전체 드라이브 스캔 — 보호 경로 화이트리스트 + 드라이런 + macOS FDA 가이드
 * [x] **(v2.3)** 다크모드 전환 — sv-ttk 통합
-* [ ] **(v3 진행 중)** PySide6 가상화 테이블 + 풀 UI 마이그레이션 — `qt/` 스캐폴딩 적용됨
-* [ ] CLIP/OpenCLIP + FAISS 의미 기반 이미지 dedup
-* [ ] 포맷-크로스 dedup (.docx ↔ .pdf ↔ .epub)
-* [ ] 썸네일 delegate (PHash 결과 시각 비교)
-* [ ] 한국어/영어 i18n (Qt Linguist)
+* [x] **(v3)** PySide6 가상화 테이블 + 풀 UI 마이그레이션 — `qt/` 패키지 풀 기능 완성
+* [ ] **(v3.1)** 한국어/영어 i18n (Qt Linguist)
+* [ ] **(v3.1)** 썸네일 delegate (PHash 결과 시각 비교)
+* [ ] **(v3.2)** PyInstaller/Nuitka 빌드 + macOS 코드사이닝 자동화
+* [ ] **(v4)** CLIP/OpenCLIP + FAISS 의미 기반 이미지 dedup
+* [ ] **(v4)** 포맷-크로스 dedup (.docx ↔ .pdf ↔ .epub)
 
 ---
 
 ## ☠️ **발견된 문제점 및 업데이트 내역**
+
+### v3 (2026/04/29) — PySide6 풀 기능 (Phase 4B 완성)
+
+`qt/` 패키지가 스캐폴딩 → **풀 기능 v3 GUI**로 완성. Tk 프론트엔드와 동등한 기능 + Qt 본연의 가상화/시그널/QSettings 이점 추가.
+
+**아키텍처**
+* `qt/state.py` — `AppState`: QSettings facade + `ScanConfig` 빌더 + `HashCache` lifecycle. 키 네임스페이스 (`scan/*`, `safety/*`, `ui/*`, `log/*`) 강제로 충돌 차단
+* `qt/models.py` — `DuplicateModel(QAbstractTableModel)`: 가상화 (Qt가 보이는 행만 paint, 100K+ 행 OK)
+* `qt/workers.py` — `ScanController` + `TrashController`: `QObject`+`QThread`+`Signal/Slot`. `_start_request` 시그널 indirection으로 cross-thread 호출 안전성 확보. `ProcessPoolExecutor` 재사용 + `_worker_init` initializer로 placeholder 노출 모드 자식 프로세스 전파
+* `qt/dialogs.py` — `SettingsDialog`(5탭) + `FullDriveSafetyDialog`(FDA 검사) + `UndoDialog`(HashCache 배치 조회)
+* `qt/app.py` — `MainWindow` 풀 와이어업
+
+**v3 기능**
+* 폴더 추가/제거 + **드래그앤드롭** 지원
+* 일반 스캔 + **전체 드라이브 스캔** (안전 다이얼로그 + macOS FDA 사전 검사)
+* 결과 가상화 테이블 (다중선택, 더블클릭 기본 앱 열기, "첫 파일 제외 선택")
+* PHash 시각적 dedup 통합 (설정 토글)
+* **휴지통 이동 비동기** (진행률 + 취소 + Undo 자동 기록)
+* **드라이런 모드** (실제 삭제 없이 시뮬레이션)
+* 풀드라이브 안전 다이얼로그 (보호 경로 미리보기 + 드라이런 권장 + 명시 동의 체크)
+* 설정 5탭: 일반/필터링/안전/시각적/고급 (Tk 버전과 동등)
+* 최근 삭제 다이얼로그: HashCache `undo_queue` 배치별 경로 조회
+* `Qt.ColorScheme` 다크/라이트/시스템 토글
+* `QSettings` 윈도우 geometry + 컬럼 폭 + 사용자 설정 영속화
+* 키보드 단축키: Ctrl+R 스캔, Ctrl+. 취소, Ctrl+Backspace 휴지통, Ctrl+, 설정, Ctrl+H 최근 삭제
+
+**미구현 (v3.x로 분리)**
+* 한국어 .ts/.qm i18n 번역 파일 (Linguist 연결)
+* 썸네일 delegate (PHash 결과 시각 비교)
+* PyInstaller/Nuitka 빌드 + macOS 코드사이닝 자동화
+
+**실행**
+```bash
+pip install -e ".[qt]"
+duplicate-cleaner-pro-qt
+# 또는
+python duplicate_cleaner_qt.py
+```
 
 ### v2.3 (2026/04/29) — Phase 4A: sv-ttk 다크/라이트 테마
 
