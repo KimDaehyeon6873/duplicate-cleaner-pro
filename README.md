@@ -1,4 +1,4 @@
-# Duplicate Cleaner Pro
+# Duplicate Cleaner Pro v2
 
 ## 🚀 고성능 중복 파일 제거 프로그램 (Tkinter GUI)
 
@@ -6,9 +6,9 @@
 
 ### **개요**
 
-**Duplicate Cleaner Pro**는 Windows, macOS, Linux에서 동작하는 고성능 중복 파일 탐지 및 정리 도구입니다.  
-모든 파일을 바이트 단위로 정확히 비교하고, 안전하게 운영체제의 휴지통으로 이동시켜 복구가 가능하도록 설계되었습니다.  
-직관적인 GUI, 빠른 해시 계산(BLAKE3/SHA-256), 다양한 필터링, 실시간 UI 업데이트, 상세 설정 패널 등 고급 기능을 제공합니다.
+**Duplicate Cleaner Pro**는 Windows, macOS, Linux에서 동작하는 고성능 중복 파일 탐지 및 정리 도구입니다.
+모든 파일을 바이트 단위로 정확히 비교하고, 안전하게 운영체제의 휴지통으로 이동시켜 복구가 가능하도록 설계되었습니다.
+직관적인 GUI, 빠른 해시 계산(xxh3/BLAKE3/SHA-256), SQLite 캐시, 이미지 시각적 dedup(PHash), 보호 경로 화이트리스트, 드라이런 모드 등 v2 신기능을 제공합니다.
 
 ---
 
@@ -72,28 +72,73 @@
 
 ## 📦 **요구 사항**
 
-- Python 3.8 이상
-- 필수: `send2trash`
-- 선택: `blake3` (설치 시 해싱 속도 향상)
+- Python 3.10 이상 (v2부터)
+- 필수: `send2trash`, `xxhash` (기본 해시)
+- 선택:
+  - `blake3` — cryptographic 해시 옵션
+  - `imagehash` + `Pillow` — 이미지 시각적 dedup (PHash)
 
 ```bash
-pip install send2trash blake3
+# pip
+pip install -r requirements.txt
 python duplicate_cleaner_pro.py
+
+# uv (권장, 재현 빌드)
+uv sync
+uv run duplicate_cleaner_pro.py
 ````
 
 ---
 
 ## 🚧 **향후 추가 예정 기능**
 
-* [ ] 안전한 전체 드라이브 스캔 기능(강화된 시스템 폴더 보호, 자동 필터링 등)
-* [ ] 다크모드 전환 및 더 향상된 UI
+* [x] **(v2)** 안전한 전체 드라이브 스캔 — 보호 경로 화이트리스트 + 드라이런 + macOS FDA 가이드
+* [ ] 다크모드 전환 (CustomTkinter 또는 PySide6 마이그레이션)
+* [ ] CLIP/OpenCLIP + FAISS 의미 기반 이미지 dedup
+* [ ] 포맷-크로스 dedup (.docx ↔ .pdf ↔ .epub)
+* [ ] PySide6 가상화 테이블 (수십만 행 부드러움)
 
 ---
 
 ## ☠️ **발견된 문제점 및 업데이트 내역**
 
-* **2025/05/29**: C:\ 전체 탐색/삭제가 시스템에 치명적일 수 있음 → 사용자 지정 폴더 제한, 안전한 범위만 제공
+### v2 (2026/04/29) — Phase 1+2+3 modernization
+
+코어 dedup 엔진을 `dcp_core.py`로 분리. UI는 그대로 유지 + 신규 탭(안전, 시각적 dedup) 추가.
+
+**Phase 1 — 즉효 성능**
+* `xxh3_128` 기본 해시 (BLAKE3 대비 M-series Mac에서 ~20× 빠름; dedup엔 비암호 충분)
+* SQLite WAL 캐시: `(path, size, mtime, ino, dev, algo)` → 두 번째 스캔 거의 무료
+* `os.scandir` 명시적 스택 walker (rglob + 중복 stat() 제거)
+* 헤더 프리픽스(64KB) 단축평가 → 큰 파일 후보군에서 풀 해시 회피
+* `ProcessPoolExecutor` 재사용 (생성/해체 오버헤드 제거)
+* `pyproject.toml` + `uv` 마이그레이션
+
+**Phase 2 — 본질적 가치**
+* 이미지 PHash 시각적 dedup (`imagehash`) — 재압축/리사이즈/EXIF만 다른 사진 검출
+* 하드링크/심볼릭링크 inode 정책 (`(dev, ino)` 자동 dedup)
+* 즉시 취소 반응 (`ScanCanceled` 예외 + `stop_evt` 주기 검사) — 측정 ~83ms
+* 휴지통 이동 비동기 배치 + 진행률 콜백
+* Undo 큐 (SQLite `undo_queue` 테이블, `최근 삭제` 메뉴)
+
+**Phase 3 — 풀드라이브 스캔 부활**
+* `ProtectedPaths` 화이트리스트:
+  * macOS: `/System`, `~/Library/Mail`, `~/Library/Messages`, TCC 보호 경로 등
+  * Windows: `%WINDIR%`, `%PROGRAMFILES%`, `Recovery`, `System Volume Information` 등
+  * Linux: `/proc`, `/sys`, `/dev`, `/boot`, `/etc`, `/usr` 등
+* 드라이런 모드 (시뮬레이션, 실제 삭제 없음)
+* macOS Full Disk Access 사전 검사 + 안내 다이얼로그
+* 명시적 동의 체크박스 + 첫 스캔 드라이런 권장
+
+**버그픽스**
+* macOS `/var → /private/var` 심볼릭 링크 정규화 불일치 (`realpath` 일원화)
+* 트리뷰 매 청크 클리어/재삽입 깜빡임 (스캔 완료 시 1회 populate로 변경)
+* 취소 신호 후에도 워커 폴더 끝까지 진행하던 문제
+
+### 이전
+
 * **2025/06/19**: 전체 드라이브 스캔 기능 비활성화 및 경고 강화, UI/코드/가이드 반영
+* **2025/05/29**: C:\ 전체 탐색/삭제가 시스템에 치명적일 수 있음 → 사용자 지정 폴더 제한
 
 ---
 
