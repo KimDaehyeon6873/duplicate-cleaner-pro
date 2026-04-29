@@ -1,4 +1,4 @@
-# Duplicate Cleaner Pro v2
+# Duplicate Cleaner Pro v2.2
 
 ## 🚀 고성능 중복 파일 제거 프로그램 (Tkinter GUI)
 
@@ -8,7 +8,7 @@
 
 **Duplicate Cleaner Pro**는 Windows, macOS, Linux에서 동작하는 고성능 중복 파일 탐지 및 정리 도구입니다.
 모든 파일을 바이트 단위로 정확히 비교하고, 안전하게 운영체제의 휴지통으로 이동시켜 복구가 가능하도록 설계되었습니다.
-직관적인 GUI, 빠른 해시 계산(xxh3/BLAKE3/SHA-256), SQLite 캐시, 이미지 시각적 dedup(PHash), 보호 경로 화이트리스트, 드라이런 모드 등 v2 신기능을 제공합니다.
+직관적인 GUI, 빠른 해시 계산(xxh3/BLAKE3/SHA-256), SQLite 캐시, 이미지 시각적 dedup(PHash), 보호 경로 화이트리스트, 드라이런 모드, OneDrive placeholder 자동 차단(v2.1), Reparse tag·드라이브 타입 정책·엄격 owner SID 검사(v2.2) 등 v2.2 신기능을 제공합니다.
 
 ---
 
@@ -101,6 +101,25 @@ uv run duplicate_cleaner_pro.py
 ---
 
 ## ☠️ **발견된 문제점 및 업데이트 내역**
+
+### v2.2 (2026/04/29) — Phase 3.2 Windows 정밀화 (Item 6-9)
+
+* **KNOWNFOLDERID PRIMARY**: `SHGetKnownFolderPath` ctypes 직접 호출로 9개 시스템 폴더(Windows/System/SystemX86/Fonts/ProgramFiles/ProgramFilesX64/ProgramFilesX86/ProgramFilesCommon/ProgramData) 정식 해석. 환경변수 변조 위협 방어 — env var는 KNOWNFOLDERID 미해결 항목 fallback 한정
+* **Reparse tag 정밀 감지**: `IO_REPARSE_TAG_*` 7개 상수 + `get_reparse_tag()` ctypes(`GetFileInformationByHandleEx(FileAttributeTagInfo)`) + `_is_name_surrogate()`(`tag & 0x20000000`) — junction/symlink/cloud placeholder 구분
+* **Junction skip 보강**: walker가 디렉터리에 `FILE_ATTRIBUTE_REPARSE_POINT` 비트 + `not follow_symlinks`면 무조건 skip. Python `is_symlink()`이 NTFS junction을 놓치는 버전 대응 (`Documents and Settings` → `Users` 무한루프 방지)
+* **Drive type 정책**: `DriveType` enum (FIXED/REMOTE/REMOVABLE/CDROM/RAMDISK) + `get_drive_type()` (`GetDriveTypeW`) + `is_safe_drive()`. 기본 정책: 네트워크/CD-ROM/RAM 디스크 자동 skip, USB는 사용자 토글
+* **Owner SID strict 모드 (옵션)**: `is_system_owned()` — pywin32 `GetFileSecurity` 우선, ctypes (`advapi32.GetNamedSecurityInfoW`) fallback. SYSTEM/LocalService/NetworkService/BUILTIN\\Administrators/TrustedInstaller(S-1-5-80-*) 검출. 보호 경로 외부의 system-owned 파일 잡기. 비용 ~50µs/파일 → 기본 OFF
+* **GUI 안전 탭**: '드라이브 타입 정책' + '엄격 모드' LabelFrame 추가 (3개 토글)
+
+### v2.1 (2026/04/29) — Phase 3.1 Windows 안전 강화 (OneDrive 트랩 차단)
+
+* **🔥 가장 중요한 변경 — `expose_cloud_placeholders()`**: 프로세스 시작 시 `RtlSetProcessPlaceholderCompatibilityMode(PHCM_EXPOSE_PLACEHOLDERS=2)` 호출. CPython bpo-39312에 따라 Python은 placeholder reparse point를 disguise 모드로 처리해 `RECALL_ON_*`/`OFFLINE`/`REPARSE_POINT` 비트가 마스킹됨 → dedup이 OneDrive online-only 파일을 일반 파일로 보고 hashing 시도 → cldflt.sys가 cloud provider에 hydrate 요청 → **모든 OneDrive 파일 강제 다운로드 + 디스크/네트워크 폭증**. 이 한 줄로 차단
+* **Cloud placeholder 자동 skip**: `_is_cloud_placeholder(st)` — `RECALL_ON_DATA_ACCESS`/`RECALL_ON_OPEN`/`(OFFLINE+REPARSE)` 비트 검사. `iter_files`가 placeholder 파일/디렉터리 자동 가지치기
+* **JUNK_BASENAMES**: 14개 OS 무관 deny list (`thumbs.db`/`desktop.ini`/`.DS_Store`/`pagefile.sys`/`hiberfil.sys`/`swapfile.sys` 등)
+* **`_is_system_metadata_file`**: basename + Windows `SYSTEM+HIDDEN` 동시 비트 검사
+* **워커 프로세스 전파**: `ProcessPoolExecutor(initializer=_worker_init)` — 자식 프로세스에서도 placeholder 모드 전환
+* **Windows 시스템 경로 확장**: `Windows.old`/`$WINDOWS.~BT`/`$WINDOWS.~WS`/`$Windows.~Q`/`MSOCache`/`PerfLogs`/`PROGRAMW6432`/`COMMONPROGRAMFILES(X86)` 추가
+* **Cloud user folders 보조**: OneDrive/iCloudDrive/Dropbox/Google Drive 사용자 루트 식별 (`_cloud_user_folders`)
 
 ### v2 (2026/04/29) — Phase 1+2+3 modernization
 
