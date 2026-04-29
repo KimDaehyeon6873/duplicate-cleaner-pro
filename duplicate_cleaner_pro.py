@@ -41,7 +41,10 @@ from dcp_core import (
     delete_to_trash_batch,
     is_root_drive, has_full_disk_access_macos,
     app_data_dir, default_cache_path,
+    expose_cloud_placeholders, _worker_init,
 )
+
+expose_cloud_placeholders()
 
 CPU_WORKERS = max(1, (os.cpu_count() or 4) - 1)
 BATCH_SIZE = 200
@@ -162,9 +165,14 @@ class DuplicateCleaner(tk.Tk):
                 self.cache = None
         if self.pool is None:
             try:
-                self.pool = ProcessPoolExecutor(max_workers=max(1, self.core_count.get()))
+                self.pool = ProcessPoolExecutor(
+                    max_workers=max(1, self.core_count.get()),
+                    initializer=_worker_init,
+                )
             except Exception:
-                self.pool = ProcessPoolExecutor(max_workers=CPU_WORKERS)
+                self.pool = ProcessPoolExecutor(
+                    max_workers=CPU_WORKERS, initializer=_worker_init,
+                )
 
     def _restart_pool(self):
         """워커 수 변경 시 풀 재생성."""

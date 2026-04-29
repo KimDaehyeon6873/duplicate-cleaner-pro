@@ -278,28 +278,184 @@ def _normalize(p: str | os.PathLike) -> str:
     return os.path.normcase(s)
 
 
+# Windows file attribute constants — Python stat 모듈은 일부만 노출.
+# Cloud placeholder 비트는 직접 정의 필요.
+_FA_HIDDEN                  = 0x00000002
+_FA_SYSTEM                  = 0x00000004
+_FA_REPARSE_POINT           = 0x00000400
+_FA_OFFLINE                 = 0x00001000
+_FA_RECALL_ON_OPEN          = 0x00040000
+_FA_RECALL_ON_DATA_ACCESS   = 0x00400000
+
+
+def expose_cloud_placeholders() -> bool:
+    """Windows 전용: OneDrive/Cloud Files placeholder를 disguise → expose 모드 전환.
+
+    호출 안 하면 RECALL_ON_*/OFFLINE/REPARSE_POINT 비트가 마스킹되어 (CPython bpo-39312)
+    placeholder가 일반 파일로 보이고 hashing 시 강제 hydrate(다운로드) 발생.
+    프로세스 시작 시 1회 호출. 자식 프로세스는 ProcessPoolExecutor initializer로 전파.
+
+    Returns: Windows에서 성공 시 True, 그 외 OS는 False (no-op).
+    """
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        ntdll = ctypes.WinDLL("ntdll")
+        ntdll.RtlSetProcessPlaceholderCompatibilityMode.restype = ctypes.c_char
+        ntdll.RtlSetProcessPlaceholderCompatibilityMode(2)
+        return True
+    except Exception as e:
+        logger.warning("expose_cloud_placeholders 실패: %s", e)
+        return False
+
+
+def _worker_init():
+    """ProcessPoolExecutor initializer — 자식 프로세스에서 placeholder 모드 설정."""
+    expose_cloud_placeholders()
+
+
+# 시스템/정크 basename — OS 무관 deny list (소문자 비교)
+JUNK_BASENAMES: frozenset[str] = frozenset({
+    # Windows 시스템/메타데이터
+    "thumbs.db", "ehthumbs.db", "desktop.ini", "ntuser.dat", "ntuser.dat.log",
+    "pagefile.sys", "hiberfil.sys", "swapfile.sys", "dumpstack.log.tmp",
+    # macOS 메타데이터
+    ".ds_store", ".localized", ".com.apple.timemachine.donotpresent",
+    # Linux/cross
+    ".directory", ".trash-info",
+})
+
+
+# Windows KNOWNFOLDERID GUID — 시스템 측 폴더만 (사용자 데이터 폴더는 보호 안 함)
+_KNOWN_FOLDER_GUIDS: dict[str, str] = {
+    "Windows":            "F38BF404-1D43-42F2-9305-67DE0B28FC23",
+    "System":             "1AC14E77-02E7-4E5D-B744-2EB1AE5198B7",
+    "SystemX86":          "D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27",
+    "Fonts":              "FD228CB7-AE11-4AE3-864C-16F3910AB8FE",
+    "ProgramFiles":       "905E63B6-C1BF-494E-B29C-65B732D3D21A",
+    "ProgramFilesX64":    "6D809377-6AF0-444B-8957-A3773F02200E",
+    "ProgramFilesX86":    "7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E",
+    "ProgramFilesCommon": "F7F1ED05-9F6D-47A2-AAAE-29D317C6F066",
+    "ProgramData":        "62AB5D82-FDC1-4DC3-A9DD-070D1D495D97",
+}
+
+
+def _windows_known_folder_ids() -> set[str]:
+    """SHGetKnownFolderPath로 시스템 폴더 정식 해석. 환경변수 변조 방어."""
+    if os.name != "nt":
+        return set()
+    try:
+        import ctypes
+        from ctypes import wintypes
+        from uuid import UUID
+
+        SHGetKnownFolderPath = ctypes.windll.shell32.SHGetKnownFolderPath
+        SHGetKnownFolderPath.argtypes = [
+            ctypes.c_char * 16, wintypes.DWORD,
+            wintypes.HANDLE, ctypes.POINTER(wintypes.LPWSTR),
+        ]
+        CoTaskMemFree = ctypes.windll.ole32.CoTaskMemFree
+
+        out: set[str] = set()
+        for guid_str in _KNOWN_FOLDER_GUIDS.values():
+            g = UUID(guid_str).bytes_le
+            ptr = wintypes.LPWSTR()
+            if SHGetKnownFolderPath(g, 0, None, ctypes.byref(ptr)) == 0:
+                try:
+                    if ptr.value:
+                        out.add(_normalize(ptr.value))
+                finally:
+                    CoTaskMemFree(ptr)
+        return out
+    except Exception as e:
+        logger.warning("KNOWNFOLDERID 해석 실패: %s", e)
+        return set()
+
+
 def _windows_known_folders() -> set[str]:
-    """SHGetKnownFolderPath 또는 환경변수 기반 보호 경로 best-effort."""
+    """Windows 시스템 영역 보호 경로. 환경변수 + KNOWNFOLDERID + 정크 디렉터리 + 업그레이드 백업."""
     paths: set[str] = set()
     if os.name != "nt":
         return paths
-    for var in ("WINDIR", "SYSTEMROOT", "PROGRAMFILES", "PROGRAMFILES(X86)",
+
+    # 1차: 환경변수 (빠른 fallback)
+    for var in ("WINDIR", "SYSTEMROOT",
+                "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
+                "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)",
                 "PROGRAMDATA", "ALLUSERSPROFILE"):
         val = os.environ.get(var)
         if val:
             paths.add(_normalize(val))
-    sys_drive = os.environ.get("SYSTEMDRIVE")
-    if sys_drive:
-        for sub in ("Recovery", "$Recycle.Bin", "System Volume Information",
-                    "Config.Msi"):
-            paths.add(_normalize(os.path.join(sys_drive + os.sep, sub)))
+
+    # 2차: KNOWNFOLDERID 정식 해석 (환경변수 변조 대비)
+    paths |= _windows_known_folder_ids()
+
+    # 3차: 시스템 드라이브 루트의 정크/업그레이드 백업 폴더
+    sys_drive = os.environ.get("SYSTEMDRIVE", "C:")
+    for sub in ("Recovery", "$Recycle.Bin", "$RECYCLE.BIN",
+                "System Volume Information", "Config.Msi",
+                "Windows.old", "$WINDOWS.~BT", "$WINDOWS.~WS", "$Windows.~Q",
+                "MSOCache", "PerfLogs"):
+        paths.add(_normalize(os.path.join(sys_drive + os.sep, sub)))
+
     return paths
+
+
+def _cloud_user_folders() -> set[str]:
+    """OneDrive / iCloudDrive / Dropbox / Google Drive 사용자 루트 — placeholder 위험 영역.
+
+    이 폴더들 자체는 사용자 데이터지만, placeholder 파일이 섞여 있으면 hashing이
+    hydrate를 트리거. iter_files에서 attribute 비트로 placeholder만 skip하는 게 우선이고
+    이 set은 보조적 가지치기용.
+    """
+    paths: set[str] = set()
+    for var in ("ONEDRIVE", "ONEDRIVECONSUMER", "ONEDRIVECOMMERCIAL",
+                "ONEDRIVE_USERFOLDER"):
+        val = os.environ.get(var)
+        if val:
+            paths.add(_normalize(val))
+    home = Path.home()
+    for d in ("OneDrive", "OneDrive - Personal", "iCloudDrive",
+              "iCloud Drive (Archive)", "Dropbox", "Google Drive",
+              "GoogleDrive"):
+        candidate = home / d
+        if candidate.exists():
+            paths.add(_normalize(str(candidate)))
+    return paths
+
+
+def _is_cloud_placeholder(st) -> bool:
+    """Windows: cloud placeholder 비트 검사. read 시 hydrate 트리거 → 무조건 skip.
+
+    expose_cloud_placeholders()를 호출했어야 비트가 정상 노출됨.
+    """
+    if os.name != "nt":
+        return False
+    a = getattr(st, "st_file_attributes", 0) or 0
+    if a & _FA_RECALL_ON_DATA_ACCESS:
+        return True
+    if a & _FA_RECALL_ON_OPEN:
+        return True
+    if (a & _FA_OFFLINE) and (a & _FA_REPARSE_POINT):
+        return True
+    return False
+
+
+def _is_system_metadata_file(st, name: str) -> bool:
+    """basename + (Windows에서) SYSTEM+HIDDEN 동시 비트로 시스템/정크 파일 감지."""
+    if name.lower() in JUNK_BASENAMES:
+        return True
+    if os.name == "nt":
+        a = getattr(st, "st_file_attributes", 0) or 0
+        if (a & _FA_SYSTEM) and (a & _FA_HIDDEN):
+            return True
+    return False
 
 
 def _default_protected_paths() -> set[str]:
     paths: set[str] = set()
     if sys.platform.startswith("darwin"):
-        # macOS: TCC 보호 + 시스템 루트
         paths.update({
             "/System", "/usr", "/bin", "/sbin", "/private",
             "/Library/Apple", "/Library/Application Support/com.apple.TCC",
@@ -322,7 +478,6 @@ def _default_protected_paths() -> set[str]:
     elif os.name == "nt":
         paths.update(_windows_known_folders())
     else:
-        # Linux & 기타 POSIX
         paths.update({
             "/proc", "/sys", "/dev", "/boot", "/etc", "/usr", "/sbin", "/bin",
             "/lib", "/lib32", "/lib64", "/libx32",
@@ -401,12 +556,17 @@ def iter_files(
     on_error: Optional[Callable[[str, BaseException], None]] = None,
     stop_evt: Optional[threading.Event] = None,
     cancel_check_interval: int = 200,
+    skip_cloud_placeholders: bool = True,
+    skip_system_files: bool = True,
 ) -> Iterator[FileEntry]:
     """scandir 기반 명시적 스택 walker. 파일당 stat() 1회.
 
     - skip_dirs: 디렉터리 basename 매칭 (set)
     - protected: 절대경로 prefix 매칭 (디렉터리째 가지치기)
     - stop_evt: 주기적 체크 → ScanCanceled
+    - skip_cloud_placeholders: Windows OneDrive/Dropbox/iCloud placeholder 자동 skip
+      (read 시 hydrate 트리거 방지). expose_cloud_placeholders() 호출 전제.
+    - skip_system_files: thumbs.db/desktop.ini/.DS_Store + Windows SYSTEM+HIDDEN 자동 skip
     """
     skip_set = {s for s in skip_dirs if s}
     inc = _norm_exts(include_exts)
@@ -414,7 +574,7 @@ def iter_files(
 
     counter = 0
     stack: list[str] = []
-    sym_seen: set[tuple[int, int]] = set()  # 심볼릭 루프 가드
+    sym_seen: set[tuple[int, int]] = set()
 
     for r in roots:
         rp = os.path.abspath(os.fspath(r))
@@ -459,6 +619,9 @@ def iter_files(
 
                     mode = st.st_mode
                     if _stat.S_ISDIR(mode):
+                        if skip_cloud_placeholders and _is_cloud_placeholder(st):
+                            logger.debug("skip cloud-placeholder dir: %s", full)
+                            continue
                         if follow_symlinks and is_sym:
                             key = (st.st_dev, st.st_ino)
                             if key in sym_seen:
@@ -468,6 +631,12 @@ def iter_files(
                         continue
 
                     if not _stat.S_ISREG(mode):
+                        continue
+
+                    if skip_cloud_placeholders and _is_cloud_placeholder(st):
+                        logger.debug("skip cloud placeholder: %s", full)
+                        continue
+                    if skip_system_files and _is_system_metadata_file(st, name):
                         continue
 
                     size = st.st_size
@@ -549,6 +718,7 @@ def find_duplicates(
     Pool: 외부에서 주입하면 재사용(생성/해체 비용 절감).
     Cancellation: phase 경계 + 해시 결과 수신 루프에서 stop_evt 검사 → ScanCanceled.
     """
+    expose_cloud_placeholders()
     progress = ScanProgress(phase="walk")
 
     def emit():
@@ -595,7 +765,7 @@ def find_duplicates(
 
     own_pool = pool is None
     if own_pool:
-        pool = ProcessPoolExecutor(max_workers=cfg.workers)
+        pool = ProcessPoolExecutor(max_workers=cfg.workers, initializer=_worker_init)
 
     final_groups: dict[str, list[FileEntry]] = defaultdict(list)
 
@@ -766,6 +936,7 @@ def find_perceptual_image_duplicates(
             "PHash 스캔은 imagehash + Pillow 필요: pip install imagehash Pillow"
         ) from e
 
+    expose_cloud_placeholders()
     progress = ScanProgress(phase="walk")
 
     def emit():
