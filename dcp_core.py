@@ -341,10 +341,15 @@ _KNOWN_FOLDER_GUIDS: dict[str, str] = {
 }
 
 
-def _windows_known_folder_ids() -> set[str]:
-    """SHGetKnownFolderPath로 시스템 폴더 정식 해석. 환경변수 변조 방어."""
+def _windows_known_folder_ids() -> tuple[set[str], set[str]]:
+    """SHGetKnownFolderPath 로 시스템 폴더 정식 해석.
+
+    Returns: (resolved_paths, missing_guid_names). missing은 env var fallback 결정용.
+    """
+    resolved: set[str] = set()
+    missing: set[str] = set()
     if os.name != "nt":
-        return set()
+        return resolved, missing
     try:
         import ctypes
         from ctypes import wintypes
@@ -357,41 +362,59 @@ def _windows_known_folder_ids() -> set[str]:
         ]
         CoTaskMemFree = ctypes.windll.ole32.CoTaskMemFree
 
-        out: set[str] = set()
-        for guid_str in _KNOWN_FOLDER_GUIDS.values():
+        for name, guid_str in _KNOWN_FOLDER_GUIDS.items():
             g = UUID(guid_str).bytes_le
             ptr = wintypes.LPWSTR()
             if SHGetKnownFolderPath(g, 0, None, ctypes.byref(ptr)) == 0:
                 try:
                     if ptr.value:
-                        out.add(_normalize(ptr.value))
+                        resolved.add(_normalize(ptr.value))
+                    else:
+                        missing.add(name)
                 finally:
                     CoTaskMemFree(ptr)
-        return out
+            else:
+                missing.add(name)
     except Exception as e:
         logger.warning("KNOWNFOLDERID 해석 실패: %s", e)
-        return set()
+        missing.update(_KNOWN_FOLDER_GUIDS.keys())
+    return resolved, missing
+
+
+_GUID_TO_ENV_FALLBACK: dict[str, tuple[str, ...]] = {
+    "Windows":            ("WINDIR", "SYSTEMROOT"),
+    "System":             (),
+    "SystemX86":          (),
+    "Fonts":              (),
+    "ProgramFiles":       ("PROGRAMFILES",),
+    "ProgramFilesX64":    ("PROGRAMW6432",),
+    "ProgramFilesX86":    ("PROGRAMFILES(X86)",),
+    "ProgramFilesCommon": ("COMMONPROGRAMFILES",),
+    "ProgramData":        ("PROGRAMDATA", "ALLUSERSPROFILE"),
+}
 
 
 def _windows_known_folders() -> set[str]:
-    """Windows 시스템 영역 보호 경로. 환경변수 + KNOWNFOLDERID + 정크 디렉터리 + 업그레이드 백업."""
+    """Windows 시스템 영역 보호 경로.
+
+    1차: KNOWNFOLDERID 정식 해석 (SHGetKnownFolderPath, 환경변수 변조 방어)
+    2차: KNOWNFOLDERID 미해결 항목만 환경변수 fallback
+    3차: 시스템 드라이브 루트 정크/업그레이드 백업 폴더 (path-based만 가능)
+    """
     paths: set[str] = set()
     if os.name != "nt":
         return paths
 
-    # 1차: 환경변수 (빠른 fallback)
-    for var in ("WINDIR", "SYSTEMROOT",
-                "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
-                "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)",
-                "PROGRAMDATA", "ALLUSERSPROFILE"):
-        val = os.environ.get(var)
-        if val:
-            paths.add(_normalize(val))
+    resolved, missing = _windows_known_folder_ids()
+    paths |= resolved
 
-    # 2차: KNOWNFOLDERID 정식 해석 (환경변수 변조 대비)
-    paths |= _windows_known_folder_ids()
+    for guid_name in missing:
+        for env in _GUID_TO_ENV_FALLBACK.get(guid_name, ()):
+            val = os.environ.get(env)
+            if val:
+                paths.add(_normalize(val))
+                break
 
-    # 3차: 시스템 드라이브 루트의 정크/업그레이드 백업 폴더
     sys_drive = os.environ.get("SYSTEMDRIVE", "C:")
     for sub in ("Recovery", "$Recycle.Bin", "$RECYCLE.BIN",
                 "System Volume Information", "Config.Msi",
@@ -400,6 +423,192 @@ def _windows_known_folders() -> set[str]:
         paths.add(_normalize(os.path.join(sys_drive + os.sep, sub)))
 
     return paths
+
+
+# ─── Reparse tag (junction/cloud 정밀 감지) ─────────────────────────────────
+IO_REPARSE_TAG_MOUNT_POINT  = 0xA0000003
+IO_REPARSE_TAG_SYMLINK      = 0xA000000C
+IO_REPARSE_TAG_APPEXECLINK  = 0x8000001B
+IO_REPARSE_TAG_STORAGE_SYNC = 0x8000001E
+IO_REPARSE_TAG_CLOUD        = 0x9000001A
+IO_REPARSE_TAG_ONEDRIVE     = 0x9000002B
+IO_REPARSE_TAG_PROJFS       = 0x9000001C
+
+
+def _is_name_surrogate(tag: int) -> bool:
+    """tag가 name surrogate(다른 path 처럼 동작 → loop 위험)인지.
+
+    IsReparseTagNameSurrogate(tag) = (tag & 0x20000000)
+    junction(MOUNT_POINT), symlink 둘 다 surrogate. cloud placeholder는 non-surrogate.
+    """
+    return bool(tag & 0x20000000)
+
+
+def _is_cloud_reparse_tag(tag: int) -> bool:
+    if tag == IO_REPARSE_TAG_STORAGE_SYNC or tag == IO_REPARSE_TAG_ONEDRIVE:
+        return True
+    if (tag & 0xFFFF0FFF) == (IO_REPARSE_TAG_CLOUD & 0xFFFF0FFF):
+        return True
+    return False
+
+
+def get_reparse_tag(path: str | os.PathLike) -> Optional[int]:
+    """Windows 전용: 파일/디렉터리의 reparse tag 조회.
+
+    REPARSE_POINT가 아니면 None. 비용: open + GetFileInformationByHandleEx 1회.
+    junction vs symlink vs cloud-placeholder 정밀 구분이 필요할 때만 호출.
+    """
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+        FILE_FLAG_BACKUP_SEMANTICS   = 0x02000000
+        OPEN_EXISTING                = 3
+        FileAttributeTagInfo         = 9
+
+        class _FATInfo(ctypes.Structure):
+            _fields_ = [("FileAttributes", wintypes.DWORD),
+                        ("ReparseTag",     wintypes.DWORD)]
+
+        h = kernel32.CreateFileW(
+            os.fspath(path), 0, 7, None, OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, None,
+        )
+        if h == ctypes.c_void_p(-1).value or h == -1:
+            return None
+        try:
+            info = _FATInfo()
+            ok = kernel32.GetFileInformationByHandleEx(
+                h, FileAttributeTagInfo, ctypes.byref(info), ctypes.sizeof(info))
+            if not ok:
+                return None
+            if not (info.FileAttributes & _FA_REPARSE_POINT):
+                return None
+            return int(info.ReparseTag)
+        finally:
+            kernel32.CloseHandle(h)
+    except Exception as e:
+        logger.debug("get_reparse_tag failed for %s: %s", path, e)
+        return None
+
+
+# ─── Drive type (네트워크/CDROM 정책) ────────────────────────────────────────
+class DriveType(Enum):
+    UNKNOWN     = 0
+    NO_ROOT_DIR = 1
+    REMOVABLE   = 2
+    FIXED       = 3
+    REMOTE      = 4
+    CDROM       = 5
+    RAMDISK     = 6
+
+
+def get_drive_type(path: str | os.PathLike) -> DriveType:
+    """Windows: GetDriveTypeW. 그 외 OS: FIXED 로 간주."""
+    if os.name != "nt":
+        return DriveType.FIXED
+    try:
+        import ctypes
+        p = os.fspath(path)
+        if len(p) < 2 or p[1] != ":":
+            root = os.path.splitdrive(os.path.abspath(p))[0] + os.sep
+        else:
+            root = p[:2] + os.sep
+        return DriveType(ctypes.windll.kernel32.GetDriveTypeW(root))
+    except Exception as e:
+        logger.debug("get_drive_type failed: %s", e)
+        return DriveType.UNKNOWN
+
+
+def is_safe_drive(path: str | os.PathLike, *,
+                  skip_remote: bool = True,
+                  skip_removable: bool = False,
+                  skip_cdrom_ramdisk: bool = True) -> bool:
+    """주어진 경로의 드라이브가 dedup 정책상 안전한지."""
+    dt = get_drive_type(path)
+    if dt == DriveType.REMOTE and skip_remote:
+        return False
+    if dt in (DriveType.CDROM, DriveType.RAMDISK) and skip_cdrom_ramdisk:
+        return False
+    if dt == DriveType.REMOVABLE and skip_removable:
+        return False
+    return True
+
+
+# ─── Owner SID (strict mode 보조 검사) ──────────────────────────────────────
+_SYSTEM_OWNER_SIDS = frozenset({
+    "S-1-5-18",       # NT AUTHORITY\SYSTEM
+    "S-1-5-19",       # LocalService
+    "S-1-5-20",       # NetworkService
+    "S-1-5-32-544",   # BUILTIN\Administrators
+})
+
+
+def is_system_owned(path: str | os.PathLike) -> bool:
+    """Windows: 파일/폴더 owner가 시스템 SID(SYSTEM/TrustedInstaller/Admins)인지.
+
+    pywin32 우선, ctypes fallback. 실패 시 False (안전쪽).
+    비용: ~50µs/파일. 대량 walk에 그대로 쓰면 비싸므로 strict_system 플래그 뒤에서만.
+    """
+    if os.name != "nt":
+        return False
+    sid_str = _owner_sid_pywin32(path) or _owner_sid_ctypes(path)
+    if not sid_str:
+        return False
+    if sid_str in _SYSTEM_OWNER_SIDS:
+        return True
+    if sid_str.startswith("S-1-5-80-"):
+        return True
+    return False
+
+
+def _owner_sid_pywin32(path: str | os.PathLike) -> Optional[str]:
+    try:
+        import win32security
+    except ImportError:
+        return None
+    try:
+        sd = win32security.GetFileSecurity(
+            os.fspath(path), win32security.OWNER_SECURITY_INFORMATION)
+        sid = sd.GetSecurityDescriptorOwner()
+        return win32security.ConvertSidToStringSid(sid)
+    except Exception:
+        return None
+
+
+def _owner_sid_ctypes(path: str | os.PathLike) -> Optional[str]:
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        advapi = ctypes.windll.advapi32
+        SE_FILE_OBJECT = 1
+        OWNER_SECURITY_INFORMATION = 0x00000001
+
+        owner_sid = ctypes.c_void_p()
+        sd = ctypes.c_void_p()
+        rc = advapi.GetNamedSecurityInfoW(
+            os.fspath(path), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
+            ctypes.byref(owner_sid), None, None, None, ctypes.byref(sd),
+        )
+        if rc != 0 or not owner_sid:
+            return None
+        try:
+            sid_str_ptr = wintypes.LPWSTR()
+            if not advapi.ConvertSidToStringSidW(owner_sid, ctypes.byref(sid_str_ptr)):
+                return None
+            try:
+                return sid_str_ptr.value
+            finally:
+                ctypes.windll.kernel32.LocalFree(sid_str_ptr)
+        finally:
+            ctypes.windll.kernel32.LocalFree(sd)
+    except Exception:
+        return None
 
 
 def _cloud_user_folders() -> set[str]:
@@ -558,15 +767,24 @@ def iter_files(
     cancel_check_interval: int = 200,
     skip_cloud_placeholders: bool = True,
     skip_system_files: bool = True,
+    skip_remote_drives: bool = True,
+    skip_removable_drives: bool = False,
+    skip_cdrom_ramdisk: bool = True,
+    strict_system: bool = False,
 ) -> Iterator[FileEntry]:
     """scandir 기반 명시적 스택 walker. 파일당 stat() 1회.
 
-    - skip_dirs: 디렉터리 basename 매칭 (set)
+    - skip_dirs: 디렉터리 basename 매칭
     - protected: 절대경로 prefix 매칭 (디렉터리째 가지치기)
     - stop_evt: 주기적 체크 → ScanCanceled
-    - skip_cloud_placeholders: Windows OneDrive/Dropbox/iCloud placeholder 자동 skip
-      (read 시 hydrate 트리거 방지). expose_cloud_placeholders() 호출 전제.
-    - skip_system_files: thumbs.db/desktop.ini/.DS_Store + Windows SYSTEM+HIDDEN 자동 skip
+    - skip_cloud_placeholders: OneDrive/Dropbox/iCloud placeholder 자동 skip
+      (read → hydrate 트리거 방지). expose_cloud_placeholders() 호출 전제.
+    - skip_system_files: thumbs.db/.DS_Store + Windows SYSTEM+HIDDEN 자동 skip
+    - skip_remote_drives / skip_removable_drives / skip_cdrom_ramdisk: 드라이브 타입 정책
+    - strict_system: Windows에서 owner SID가 SYSTEM/TrustedInstaller/Admins면 skip.
+      비용 ~50µs/파일이라 보호경로 외부에서만 사용. 옵션 (기본 False).
+    - REPARSE_POINT 비트 검사: junction/symlink을 follow_symlinks=False면 무조건 skip
+      (Python is_symlink()가 NTFS junction을 놓치는 버전 대비)
     """
     skip_set = {s for s in skip_dirs if s}
     inc = _norm_exts(include_exts)
@@ -580,6 +798,13 @@ def iter_files(
         rp = os.path.abspath(os.fspath(r))
         if protected and protected.is_protected(rp):
             logger.info("skipping protected root: %s", rp)
+            continue
+        if not is_safe_drive(rp,
+                             skip_remote=skip_remote_drives,
+                             skip_removable=skip_removable_drives,
+                             skip_cdrom_ramdisk=skip_cdrom_ramdisk):
+            logger.info("skipping unsafe drive type for root: %s (%s)",
+                        rp, get_drive_type(rp).name)
             continue
         stack.append(rp)
 
@@ -618,11 +843,15 @@ def iter_files(
                         continue
 
                     mode = st.st_mode
+                    attrs = getattr(st, "st_file_attributes", 0) or 0
                     if _stat.S_ISDIR(mode):
                         if skip_cloud_placeholders and _is_cloud_placeholder(st):
                             logger.debug("skip cloud-placeholder dir: %s", full)
                             continue
-                        if follow_symlinks and is_sym:
+                        if (attrs & _FA_REPARSE_POINT) and not follow_symlinks:
+                            logger.debug("skip reparse-point dir: %s", full)
+                            continue
+                        if follow_symlinks and (is_sym or (attrs & _FA_REPARSE_POINT)):
                             key = (st.st_dev, st.st_ino)
                             if key in sym_seen:
                                 continue
@@ -637,6 +866,9 @@ def iter_files(
                         logger.debug("skip cloud placeholder: %s", full)
                         continue
                     if skip_system_files and _is_system_metadata_file(st, name):
+                        continue
+                    if strict_system and is_system_owned(full):
+                        logger.debug("skip system-owned: %s", full)
                         continue
 
                     size = st.st_size
@@ -688,6 +920,12 @@ class ScanConfig:
     follow_symlinks: bool = False
     protected: Optional[ProtectedPaths] = None
     cache: Optional[HashCache] = None
+    skip_cloud_placeholders: bool = True
+    skip_system_files: bool = True
+    skip_remote_drives: bool = True
+    skip_removable_drives: bool = False
+    skip_cdrom_ramdisk: bool = True
+    strict_system: bool = False
 
 
 @dataclass
@@ -740,6 +978,12 @@ def find_duplicates(
             follow_symlinks=cfg.follow_symlinks,
             protected=cfg.protected,
             stop_evt=stop_evt,
+            skip_cloud_placeholders=cfg.skip_cloud_placeholders,
+            skip_system_files=cfg.skip_system_files,
+            skip_remote_drives=cfg.skip_remote_drives,
+            skip_removable_drives=cfg.skip_removable_drives,
+            skip_cdrom_ramdisk=cfg.skip_cdrom_ramdisk,
+            strict_system=cfg.strict_system,
         ):
             # 하드링크/동일 inode → 첫 등장만 유지
             if fe.dev != 0 or fe.ino != 0:
@@ -954,6 +1198,12 @@ def find_perceptual_image_duplicates(
         follow_symlinks=cfg.follow_symlinks,
         protected=cfg.protected,
         stop_evt=stop_evt,
+        skip_cloud_placeholders=cfg.skip_cloud_placeholders,
+        skip_system_files=cfg.skip_system_files,
+        skip_remote_drives=cfg.skip_remote_drives,
+        skip_removable_drives=cfg.skip_removable_drives,
+        skip_cdrom_ramdisk=cfg.skip_cdrom_ramdisk,
+        strict_system=cfg.strict_system,
     ):
         image_entries.append(fe)
         progress.files_walked += 1

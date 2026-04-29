@@ -42,6 +42,7 @@ from dcp_core import (
     is_root_drive, has_full_disk_access_macos,
     app_data_dir, default_cache_path,
     expose_cloud_placeholders, _worker_init,
+    DriveType, get_drive_type, is_safe_drive,
 )
 
 expose_cloud_placeholders()
@@ -122,6 +123,9 @@ class DuplicateCleaner(tk.Tk):
         self.dry_run = tk.BooleanVar(value=False)
         self.perceptual_images = tk.BooleanVar(value=False)
         self.perceptual_threshold = tk.IntVar(value=5)
+        self.skip_remote_drives = tk.BooleanVar(value=True)
+        self.skip_removable_drives = tk.BooleanVar(value=False)
+        self.strict_system = tk.BooleanVar(value=False)
 
         default_skip = ("$RECYCLE.BIN;System Volume Information"
                         if os.name == 'nt'
@@ -466,6 +470,9 @@ class DuplicateCleaner(tk.Tk):
             follow_symlinks=False,
             protected=self.protected if full_drive else None,
             cache=self.cache,
+            skip_remote_drives=self.skip_remote_drives.get(),
+            skip_removable_drives=self.skip_removable_drives.get(),
+            strict_system=self.strict_system.get(),
         )
 
     def _scan_worker(self, roots: list[Path], cfg: ScanConfig):
@@ -806,6 +813,33 @@ class DuplicateCleaner(tk.Tk):
                   "macOS Mail/Messages, /System, Windows %WINDIR%, Linux /proc·/sys 등."),
             foreground="gray",
         ).grid(row=3, column=0, columnspan=2, sticky='w', padx=5, pady=(2, 8))
+
+        ttk.Separator(tab_safety, orient='horizontal').grid(
+            row=4, column=0, columnspan=2, sticky='ew', padx=5, pady=8)
+        lf_drive = ttk.LabelFrame(tab_safety, text="드라이브 타입 정책 (Windows)")
+        lf_drive.grid(row=5, column=0, columnspan=2, sticky='ew', padx=5, pady=4)
+        ttk.Checkbutton(lf_drive, text="네트워크 드라이브(SMB/UNC) 자동 스킵 (권장)",
+                        variable=self.skip_remote_drives).pack(anchor='w', padx=5, pady=2)
+        ttk.Checkbutton(lf_drive, text="이동식 드라이브(USB/SD) 자동 스킵",
+                        variable=self.skip_removable_drives).pack(anchor='w', padx=5, pady=2)
+        ttk.Label(lf_drive,
+                  text="CD-ROM·RAM 디스크는 항상 자동 스킵됩니다.",
+                  foreground="gray").pack(anchor='w', padx=5, pady=(0, 4))
+
+        lf_strict = ttk.LabelFrame(tab_safety, text="엄격 모드 (옵션, Windows에서만 의미)")
+        lf_strict.grid(row=6, column=0, columnspan=2, sticky='ew', padx=5, pady=4)
+        ttk.Checkbutton(
+            lf_strict,
+            text="시스템 owner SID(SYSTEM/TrustedInstaller/Admins) 파일 자동 스킵",
+            variable=self.strict_system,
+        ).pack(anchor='w', padx=5, pady=2)
+        ttk.Label(
+            lf_strict,
+            text=("보호 경로 외부에 있는 시스템 소유 파일까지 잡습니다.\n"
+                  "비용: 파일당 ~50µs (대량 스캔 시 수십 초 추가)."),
+            foreground="gray",
+        ).pack(anchor='w', padx=5, pady=(0, 4))
+
         tab_safety.columnconfigure(1, weight=1)
 
         # ── 시각적 dedup 탭
@@ -1273,6 +1307,9 @@ class DuplicateCleaner(tk.Tk):
             "dry_run": self.dry_run.get(),
             "perceptual_images": self.perceptual_images.get(),
             "perceptual_threshold": self.perceptual_threshold.get(),
+            "skip_remote_drives": self.skip_remote_drives.get(),
+            "skip_removable_drives": self.skip_removable_drives.get(),
+            "strict_system": self.strict_system.get(),
             "skip_dirs": self.skip_dirs.get(),
             "min_file_size_mb": self.min_file_size_mb.get(),
             "max_file_size_mb": self.max_file_size_mb.get(),
@@ -1313,6 +1350,9 @@ class DuplicateCleaner(tk.Tk):
             self.dry_run.set(data.get("dry_run", False))
             self.perceptual_images.set(data.get("perceptual_images", False))
             self.perceptual_threshold.set(data.get("perceptual_threshold", 5))
+            self.skip_remote_drives.set(data.get("skip_remote_drives", True))
+            self.skip_removable_drives.set(data.get("skip_removable_drives", False))
+            self.strict_system.set(data.get("strict_system", False))
             self.skip_dirs.set(data.get("skip_dirs", self._get_default_skip_dirs()))
             self.min_file_size_mb.set(data.get("min_file_size_mb", 0))
             self.max_file_size_mb.set(data.get("max_file_size_mb", 0))
@@ -1352,6 +1392,9 @@ class DuplicateCleaner(tk.Tk):
         self.dry_run.set(False)
         self.perceptual_images.set(False)
         self.perceptual_threshold.set(5)
+        self.skip_remote_drives.set(True)
+        self.skip_removable_drives.set(False)
+        self.strict_system.set(False)
         self.skip_dirs.set(self._get_default_skip_dirs())
         self.min_file_size_mb.set(0)
         self.max_file_size_mb.set(0)
