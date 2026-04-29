@@ -1,4 +1,4 @@
-# Duplicate Cleaner Pro v2.2
+# Duplicate Cleaner Pro v2.3 + v3 (Qt) scaffold
 
 ## 🚀 고성능 중복 파일 제거 프로그램 (Tkinter GUI)
 
@@ -73,34 +73,71 @@
 ## 📦 **요구 사항**
 
 - Python 3.10 이상 (v2부터)
-- 필수: `send2trash`, `xxhash` (기본 해시)
+- 필수: `send2trash`, `xxhash` (기본 해시), `sv-ttk` (다크/라이트 테마), `darkdetect` (system 다크모드 감지)
 - 선택:
   - `blake3` — cryptographic 해시 옵션
   - `imagehash` + `Pillow` — 이미지 시각적 dedup (PHash)
+  - `PySide6` — Qt 프론트엔드(`duplicate_cleaner_qt.py`, v3 스캐폴딩)
+
+### 두 가지 UI 중 택일
 
 ```bash
-# pip
+# Tk 프론트엔드 (현재 production, sv-ttk 다크모드 지원)
 pip install -r requirements.txt
 python duplicate_cleaner_pro.py
 
-# uv (권장, 재현 빌드)
-uv sync
-uv run duplicate_cleaner_pro.py
-````
+# Qt 프론트엔드 (v3 스캐폴딩 — 가상화 테이블, 시스템 팔레트 자동)
+pip install -e ".[qt]"
+python duplicate_cleaner_qt.py
+# 또는 install 시:
+duplicate-cleaner-pro-qt
+```
+
+### uv (권장, 재현 빌드)
+
+```bash
+uv sync                     # Tk 기본
+uv sync --extra qt          # Qt 프론트엔드 포함
+uv run duplicate_cleaner_pro.py     # 또는 duplicate_cleaner_qt.py
+```
 
 ---
 
 ## 🚧 **향후 추가 예정 기능**
 
 * [x] **(v2)** 안전한 전체 드라이브 스캔 — 보호 경로 화이트리스트 + 드라이런 + macOS FDA 가이드
-* [ ] 다크모드 전환 (CustomTkinter 또는 PySide6 마이그레이션)
+* [x] **(v2.3)** 다크모드 전환 — sv-ttk 통합
+* [ ] **(v3 진행 중)** PySide6 가상화 테이블 + 풀 UI 마이그레이션 — `qt/` 스캐폴딩 적용됨
 * [ ] CLIP/OpenCLIP + FAISS 의미 기반 이미지 dedup
 * [ ] 포맷-크로스 dedup (.docx ↔ .pdf ↔ .epub)
-* [ ] PySide6 가상화 테이블 (수십만 행 부드러움)
+* [ ] 썸네일 delegate (PHash 결과 시각 비교)
+* [ ] 한국어/영어 i18n (Qt Linguist)
 
 ---
 
 ## ☠️ **발견된 문제점 및 업데이트 내역**
+
+### v2.3 (2026/04/29) — Phase 4A: sv-ttk 다크/라이트 테마
+
+* **sv-ttk 통합**: `set_theme("dark"/"light")` — 기존 ttk Treeview 그대로, Sun Valley 룩
+* **`darkdetect` 자동 감지**: `theme="system"` 모드는 OS 다크모드 자동 추종
+* **테마 토글 UI**: 설정 > 일반 > 테마 LabelFrame (system/light/dark)
+* **알려진 sv-ttk 가로-stretch 버그 우회**: 테마 적용 후 `geometry(w x h)` 명시 재설정
+* **JSON 영속화**: `theme` 키 추가, 다음 실행 시 복원
+* 의존성 추가: `sv-ttk>=2.6.0`, `darkdetect>=0.8.0`
+
+### v3 scaffold (2026/04/29) — Phase 4B 전작업: PySide6 패키지 골격
+
+`qt/` 새 패키지 추가. **셸 + 패턴 검증** 수준 — 실제 풀 마이그레이션은 v3에서 완성:
+
+* `qt/__init__.py` — 패키지 마커
+* `qt/models.py` — `DuplicateModel(QAbstractTableModel)` — 가상화 테이블 (100K+ 행)
+* `qt/workers.py` — `ScanWorker(QObject)` + `ScanController(QObject)` — `QThread` + Signal/Slot으로 `queue.Queue + after-poll` 패턴 대체. `_start_request` indirection 시그널로 cross-thread 호출 안전성 확보
+* `qt/app.py` — `MainWindow(QMainWindow)` — 메뉴바 / 폴더 패널 / `QTableView` / 진행률 / 상태바, `Qt.ColorScheme` 다크모드 토글, `QSettings` 윈도우 geometry 영속화
+* `duplicate_cleaner_qt.py` — 엔트리 스크립트 (`python duplicate_cleaner_qt.py` 또는 `pip install -e ".[qt]" && duplicate-cleaner-pro-qt`)
+* pyproject.toml: `[project.optional-dependencies] qt = ["PySide6>=6.7.0"]`
+
+**셸의 미구현 (v3에서 추가)**: 설정 다이얼로그, 휴지통 이동/Undo, PHash/strict_system 토글, 풀드라이브 안전 다이얼로그, i18n, 썸네일 delegate.
 
 ### v2.2 (2026/04/29) — Phase 3.2 Windows 정밀화 (Item 6-9)
 
