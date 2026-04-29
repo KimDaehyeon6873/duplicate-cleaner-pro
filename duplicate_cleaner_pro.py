@@ -146,6 +146,8 @@ class DuplicateCleaner(tk.Tk):
         self.enable_logging = tk.BooleanVar(value=False)
         self.log_level = tk.StringVar(value="INFO")
 
+        self.theme = tk.StringVar(value="system")
+
         # ── v2 런타임
         self.cache: HashCache | None = None
         self.pool: ProcessPoolExecutor | None = None
@@ -153,10 +155,47 @@ class DuplicateCleaner(tk.Tk):
 
         self._load_settings_from_file()
         self._build_widgets()
+        self._apply_theme()
         self._check_first_run_and_show_guide()
         self._set_min_size()
         self.center_window()
         self.after(0, self._resize_dir_listbox_and_window)
+
+    def _apply_theme(self):
+        """sv-ttk 테마 적용. system 모드면 OS 다크모드 자동 감지.
+
+        sv-ttk 알려진 버그: 런타임 전환 시 Treeview 있는 창이 가로로 늘어남.
+        우회: 현재 geometry 저장 → 테마 적용 → 복원.
+        """
+        mode = self.theme.get()
+        try:
+            import sv_ttk
+        except ImportError:
+            logging.getLogger(__name__).info("sv-ttk 미설치 — 기본 ttk 테마 사용")
+            return
+        try:
+            if mode == "system":
+                try:
+                    import darkdetect
+                    sv_ttk.set_theme("dark" if darkdetect.isDark() else "light")
+                except ImportError:
+                    sv_ttk.set_theme("light")
+            elif mode in ("light", "dark"):
+                sv_ttk.set_theme(mode)
+            else:
+                sv_ttk.set_theme("light")
+        except Exception as e:
+            logging.getLogger(__name__).warning("sv-ttk 적용 실패: %s", e)
+            return
+
+        # 알려진 가로-stretch 버그 우회: 현재 크기 명시 재설정
+        try:
+            self.update_idletasks()
+            w, h = self.winfo_width(), self.winfo_height()
+            if w > 100 and h > 100:
+                self.geometry(f"{w}x{h}")
+        except Exception:
+            pass
 
     # ── v2 런타임 관리
     def _ensure_runtime(self):
@@ -775,6 +814,20 @@ class DuplicateCleaner(tk.Tk):
         ttk.Radiobutton(f2, text="오름차순", variable=self.auto_sort_direction, value=False).pack(side='left', padx=(5, 0), pady=2)
         ttk.Radiobutton(f2, text="내림차순", variable=self.auto_sort_direction, value=True).pack(side='left', padx=5, pady=2)
 
+        lf_theme = ttk.LabelFrame(tab_general, text="테마")
+        lf_theme.grid(row=6, column=0, columnspan=2, pady=5, padx=5, sticky='ew')
+        f_theme = ttk.Frame(lf_theme); f_theme.pack(fill='x', padx=5, pady=4)
+        ttk.Label(f_theme, text="모드:").pack(side='left')
+        ttk.Combobox(f_theme, values=("system", "light", "dark"),
+                     textvariable=self.theme, state='readonly', width=10).pack(side='left', padx=5)
+        try:
+            import sv_ttk  # noqa: F401
+            avail = "✓ sv-ttk 사용 가능"
+        except ImportError:
+            avail = "✗ sv-ttk 미설치 (pip install sv-ttk)"
+        ttk.Label(lf_theme, text=avail + " · '적용' 클릭 후 반영",
+                  foreground="gray").pack(anchor='w', padx=5, pady=(0, 4))
+
         # ── 필터링 탭
         tab_filter = ttk.Frame(notebook); notebook.add(tab_filter, text="필터링")
         ttk.Label(tab_filter, text="최소 파일 크기 (MB, 0=제한없음):").grid(row=0, column=0, sticky='w', pady=5, padx=5)
@@ -906,6 +959,7 @@ class DuplicateCleaner(tk.Tk):
                 CPU_WORKERS = new_workers
                 self._restart_pool()
 
+            self._apply_theme()
             self._save_settings_to_file()
 
         def apply_action_with_confirmation():
@@ -1310,6 +1364,7 @@ class DuplicateCleaner(tk.Tk):
             "skip_remote_drives": self.skip_remote_drives.get(),
             "skip_removable_drives": self.skip_removable_drives.get(),
             "strict_system": self.strict_system.get(),
+            "theme": self.theme.get(),
             "skip_dirs": self.skip_dirs.get(),
             "min_file_size_mb": self.min_file_size_mb.get(),
             "max_file_size_mb": self.max_file_size_mb.get(),
@@ -1353,6 +1408,7 @@ class DuplicateCleaner(tk.Tk):
             self.skip_remote_drives.set(data.get("skip_remote_drives", True))
             self.skip_removable_drives.set(data.get("skip_removable_drives", False))
             self.strict_system.set(data.get("strict_system", False))
+            self.theme.set(data.get("theme", "system"))
             self.skip_dirs.set(data.get("skip_dirs", self._get_default_skip_dirs()))
             self.min_file_size_mb.set(data.get("min_file_size_mb", 0))
             self.max_file_size_mb.set(data.get("max_file_size_mb", 0))
@@ -1395,6 +1451,7 @@ class DuplicateCleaner(tk.Tk):
         self.skip_remote_drives.set(True)
         self.skip_removable_drives.set(False)
         self.strict_system.set(False)
+        self.theme.set("system")
         self.skip_dirs.set(self._get_default_skip_dirs())
         self.min_file_size_mb.set(0)
         self.max_file_size_mb.set(0)
