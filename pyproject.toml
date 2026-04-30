@@ -36,7 +36,25 @@ include = ["duplicate_cleaner_pro.py", "dcp_core.py", "duplicate_cleaner_qt.py"]
 [tool.ruff]
 line-length = 110
 target-version = "py310"
+extend-exclude = ["build/build_*", "dist", "translations/*.ts"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP"]
-ignore = ["E501"]
+select = [
+    "E", "F", "W",
+    "I",
+    "B",
+    "UP",
+    "SIM",
+    "RUF",
+]
+ignore = ["E501", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"qt/dialogs/*.py" = ["F401"]
+"build/*.spec"    = ["F821"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = true
+exclude = ["build/", "dist/", "translations/"]

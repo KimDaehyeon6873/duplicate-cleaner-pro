@@ -52,7 +52,7 @@ def _human(n: int) -> str:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Duplicate Cleaner Pro v3 (Qt)")
+        self.setWindowTitle(self.tr("Duplicate Cleaner Pro v3 (Qt)"))
         self.resize(1200, 760)
 
         self.state = AppState()
@@ -69,58 +69,58 @@ class MainWindow(QMainWindow):
 
     def _build_ui(self):
         menubar = self.menuBar()
-        m_file = menubar.addMenu("&파일")
-        m_file.addAction(QAction("폴더 추가...", self,
+        m_file = menubar.addMenu(self.tr("&파일"))
+        m_file.addAction(QAction(self.tr("폴더 추가..."), self,
                                  shortcut=QKeySequence.New,
                                  triggered=self._on_add_folder))
         m_file.addSeparator()
-        m_file.addAction(QAction("종료", self, shortcut=QKeySequence.Close,
+        m_file.addAction(QAction(self.tr("종료"), self, shortcut=QKeySequence.Close,
                                  triggered=self.close))
 
-        m_scan = menubar.addMenu("&스캔")
-        m_scan.addAction(QAction("선택 폴더 스캔", self,
+        m_scan = menubar.addMenu(self.tr("&스캔"))
+        m_scan.addAction(QAction(self.tr("선택 폴더 스캔"), self,
                                  shortcut="Ctrl+R", triggered=self._on_start_scan))
-        m_scan.addAction(QAction("⚠ 전체 드라이브 스캔...", self,
+        m_scan.addAction(QAction(self.tr("⚠ 전체 드라이브 스캔..."), self,
                                  triggered=self._on_full_drive_scan))
-        m_scan.addAction(QAction("취소", self, shortcut="Ctrl+.",
+        m_scan.addAction(QAction(self.tr("취소"), self, shortcut="Ctrl+.",
                                  triggered=self._on_cancel_scan))
 
-        m_action = menubar.addMenu("&액션")
-        m_action.addAction(QAction("선택 파일 휴지통 이동", self,
+        m_action = menubar.addMenu(self.tr("&액션"))
+        m_action.addAction(QAction(self.tr("선택 파일 휴지통 이동"), self,
                                    shortcut="Ctrl+Backspace",
                                    triggered=self._on_trash_selected))
-        m_action.addAction(QAction("폴더에서 보기", self, shortcut="Ctrl+Return",
+        m_action.addAction(QAction(self.tr("폴더에서 보기"), self, shortcut="Ctrl+Return",
                                    triggered=self._on_show_in_folder))
         m_action.addSeparator()
-        m_action.addAction(QAction("고급 설정...", self, shortcut="Ctrl+,",
+        m_action.addAction(QAction(self.tr("고급 설정..."), self, shortcut="Ctrl+,",
                                    triggered=self._on_open_settings))
-        m_action.addAction(QAction("최근 삭제...", self, shortcut="Ctrl+H",
+        m_action.addAction(QAction(self.tr("최근 삭제..."), self, shortcut="Ctrl+H",
                                    triggered=self._on_open_undo))
 
-        m_view = menubar.addMenu("&보기")
-        m_view.addAction(QAction("시스템 다크모드", self,
+        m_view = menubar.addMenu(self.tr("&보기"))
+        m_view.addAction(QAction(self.tr("시스템 다크모드"), self,
                                  triggered=lambda: self._set_color_scheme("auto")))
-        m_view.addAction(QAction("강제 다크", self,
+        m_view.addAction(QAction(self.tr("강제 다크"), self,
                                  triggered=lambda: self._set_color_scheme("dark")))
-        m_view.addAction(QAction("강제 라이트", self,
+        m_view.addAction(QAction(self.tr("강제 라이트"), self,
                                  triggered=lambda: self._set_color_scheme("light")))
 
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.setContentsMargins(8, 8, 8, 8)
 
-        layout.addWidget(QLabel("대상 폴더 (드래그앤드롭 가능)"))
+        layout.addWidget(QLabel(self.tr("대상 폴더 (드래그앤드롭 가능)")))
         self.folder_list = QListWidget()
         self.folder_list.setMaximumHeight(120)
         self.folder_list.setSelectionMode(QListWidget.ExtendedSelection)
         layout.addWidget(self.folder_list)
 
         btn_row = QHBoxLayout()
-        btn_add = QPushButton("폴더 추가"); btn_add.clicked.connect(self._on_add_folder)
-        btn_remove = QPushButton("선택 삭제"); btn_remove.clicked.connect(self._on_remove_folder)
-        self.btn_scan = QPushButton("스캔"); self.btn_scan.clicked.connect(self._on_start_scan)
-        self.btn_full = QPushButton("⚠ 전체 드라이브"); self.btn_full.clicked.connect(self._on_full_drive_scan)
-        self.btn_cancel = QPushButton("취소"); self.btn_cancel.clicked.connect(self._on_cancel_scan)
+        btn_add = QPushButton(self.tr("폴더 추가")); btn_add.clicked.connect(self._on_add_folder)
+        btn_remove = QPushButton(self.tr("선택 삭제")); btn_remove.clicked.connect(self._on_remove_folder)
+        self.btn_scan = QPushButton(self.tr("스캔")); self.btn_scan.clicked.connect(self._on_start_scan)
+        self.btn_full = QPushButton(self.tr("⚠ 전체 드라이브")); self.btn_full.clicked.connect(self._on_full_drive_scan)
+        self.btn_cancel = QPushButton(self.tr("취소")); self.btn_cancel.clicked.connect(self._on_cancel_scan)
         self.btn_cancel.setEnabled(False)
         btn_row.addWidget(btn_add); btn_row.addWidget(btn_remove)
         btn_row.addStretch(1)
@@ -137,13 +137,13 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.table, 1)
 
         action_row = QHBoxLayout()
-        btn_select_dups = QPushButton("첫 파일 제외 선택")
+        btn_select_dups = QPushButton(self.tr("첫 파일 제외 선택"))
         btn_select_dups.clicked.connect(self._on_select_dups_only)
-        btn_clear_sel = QPushButton("선택 해제")
+        btn_clear_sel = QPushButton(self.tr("선택 해제"))
         btn_clear_sel.clicked.connect(self.table.clearSelection)
-        btn_show = QPushButton("폴더에서 보기")
+        btn_show = QPushButton(self.tr("폴더에서 보기"))
         btn_show.clicked.connect(self._on_show_in_folder)
-        self.btn_trash = QPushButton("선택 파일 휴지통 이동")
+        self.btn_trash = QPushButton(self.tr("선택 파일 휴지통 이동"))
         self.btn_trash.clicked.connect(self._on_trash_selected)
         action_row.addWidget(btn_select_dups); action_row.addWidget(btn_clear_sel)
         action_row.addStretch(1)
@@ -156,7 +156,7 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(central)
         self.setStatusBar(QStatusBar())
-        self.statusBar().showMessage("폴더를 추가하세요.")
+        self.statusBar().showMessage(self.tr("폴더를 추가하세요."))
 
     def _wire_controllers(self):
         self.scan_ctrl.progress.connect(self._on_scan_progress)
@@ -200,7 +200,7 @@ class MainWindow(QMainWindow):
                 self._add_folder_path(str(p))
                 added += 1
         if added:
-            self.statusBar().showMessage(f"{added}개 폴더 추가됨")
+            self.statusBar().showMessage(self.tr("{0}개 폴더 추가됨").format(added))
 
     def _add_folder_path(self, path: str):
         existing = {self.folder_list.item(i).text()
@@ -208,9 +208,11 @@ class MainWindow(QMainWindow):
         if path in existing:
             return
         if is_root_drive(path):
-            QMessageBox.warning(self, "경고",
-                                f"루트 드라이브({path})는 일반 스캔에서 차단됩니다.\n"
-                                "전체 드라이브 스캔 메뉴를 사용하세요.")
+            QMessageBox.warning(
+                self, self.tr("경고"),
+                self.tr("루트 드라이브({0})는 일반 스캔에서 차단됩니다.\n"
+                        "전체 드라이브 스캔 메뉴를 사용하세요.").format(path),
+            )
             return
         self.folder_list.addItem(QListWidgetItem(path))
 
@@ -225,7 +227,7 @@ class MainWindow(QMainWindow):
         self.state.commit()
 
     def _on_add_folder(self):
-        d = QFileDialog.getExistingDirectory(self, "폴더 선택")
+        d = QFileDialog.getExistingDirectory(self, self.tr("폴더 선택"))
         if d:
             self._add_folder_path(d)
 
@@ -237,7 +239,8 @@ class MainWindow(QMainWindow):
         roots = [self.folder_list.item(i).text()
                  for i in range(self.folder_list.count())]
         if not roots:
-            QMessageBox.information(self, "알림", "폴더를 추가하세요.")
+            QMessageBox.information(
+                self, self.tr("알림"), self.tr("폴더를 추가하세요."))
             return
         self._kickoff_scan(roots, full_drive=False)
 
@@ -260,13 +263,13 @@ class MainWindow(QMainWindow):
             fda = has_full_disk_access_macos()
             if fda is False:
                 QMessageBox.information(
-                    self, "권한 안내",
-                    "macOS Full Disk Access 권한이 없습니다. 일부 폴더는 스킵됩니다.",
+                    self, self.tr("권한 안내"),
+                    self.tr("macOS Full Disk Access 권한이 없습니다. 일부 폴더는 스킵됩니다."),
                 )
         cfg = self.state.build_scan_config(full_drive=full_drive)
         self._set_scan_running(True)
         self.progress.setValue(0)
-        self.statusBar().showMessage("스캔 시작...")
+        self.statusBar().showMessage(self.tr("스캔 시작..."))
         self.scan_ctrl.start(
             roots, cfg,
             perceptual=self.state.perceptual(),
@@ -275,7 +278,7 @@ class MainWindow(QMainWindow):
 
     def _on_cancel_scan(self):
         self.scan_ctrl.cancel()
-        self.statusBar().showMessage("취소 요청 보냄...")
+        self.statusBar().showMessage(self.tr("취소 요청 보냄..."))
 
     def _set_scan_running(self, running: bool):
         self.btn_scan.setEnabled(not running)
@@ -290,7 +293,9 @@ class MainWindow(QMainWindow):
         elif phase == "walk":
             self.progress.setValue(min(95, walked // 100))
         self.statusBar().showMessage(
-            f"{phase} · 탐색 {walked:,} · 해시 {hashed:,}/{total:,} · 그룹 {groups}"
+            self.tr("{0} · 탐색 {1} · 해시 {2}/{3} · 그룹 {4}").format(
+                phase, f"{walked:,}", f"{hashed:,}", f"{total:,}", groups,
+            )
         )
 
     def _on_scan_done(self, groups):
@@ -299,10 +304,12 @@ class MainWindow(QMainWindow):
         self.progress.setValue(100)
         total_files = sum(len(g.paths) for g in groups)
         reclaim = sum(g.reclaimable for g in groups) / (1024**3)
-        dry_note = " · 드라이런 ON" if self.state.dry_run() else ""
+        dry_note = self.tr(" · 드라이런 ON") if self.state.dry_run() else ""
         self.statusBar().showMessage(
-            f"스캔 완료 · 중복 세트 {len(groups)}개 · {total_files:,}개 파일 · "
-            f"확보 가능 ≈ {reclaim:,.2f} GB{dry_note}"
+            self.tr("스캔 완료 · 중복 세트 {0}개 · {1}개 파일 · "
+                    "확보 가능 ≈ {2} GB{3}").format(
+                len(groups), f"{total_files:,}", f"{reclaim:,.2f}", dry_note,
+            )
         )
         self.table.resizeColumnToContents(0)
         self.table.resizeColumnToContents(2)
@@ -310,13 +317,13 @@ class MainWindow(QMainWindow):
 
     def _on_scan_error(self, msg: str):
         self.progress.setValue(0)
-        self.statusBar().showMessage(f"오류: {msg}")
-        QMessageBox.critical(self, "스캔 오류", msg)
+        self.statusBar().showMessage(self.tr("오류: {0}").format(msg))
+        QMessageBox.critical(self, self.tr("스캔 오류"), msg)
         self._set_scan_running(False)
 
     def _on_scan_canceled(self):
         self.progress.setValue(0)
-        self.statusBar().showMessage("스캔 취소됨.")
+        self.statusBar().showMessage(self.tr("스캔 취소됨."))
         self._set_scan_running(False)
 
     def _on_table_double(self, index):
@@ -343,7 +350,8 @@ class MainWindow(QMainWindow):
             idx = self.model.index(row, 0)
             sel.select(idx, sel.SelectionFlag.Select | sel.SelectionFlag.Rows)
         n = len(sel.selectedRows())
-        self.statusBar().showMessage(f"{n}개 파일 선택됨 (각 그룹 첫 파일 제외)")
+        self.statusBar().showMessage(
+            self.tr("{0}개 파일 선택됨 (각 그룹 첫 파일 제외)").format(n))
 
     def _on_show_in_folder(self):
         idx = self.table.currentIndex()
@@ -357,7 +365,8 @@ class MainWindow(QMainWindow):
     def _on_trash_selected(self):
         rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()})
         if not rows:
-            QMessageBox.information(self, "알림", "삭제할 파일을 선택하세요.")
+            QMessageBox.information(
+                self, self.tr("알림"), self.tr("삭제할 파일을 선택하세요."))
             return
         paths = [self.model.path_at(r) for r in rows]
         paths = [p for p in paths if p]
@@ -370,16 +379,18 @@ class MainWindow(QMainWindow):
             except OSError:
                 pass
         dry = self.state.dry_run()
-        action = "드라이런(시뮬레이션)" if dry else "휴지통 이동"
+        action = self.tr("드라이런(시뮬레이션)") if dry else self.tr("휴지통 이동")
         ok = QMessageBox.question(
-            self, "삭제 확인",
-            f"{len(paths)}개 파일 ({_human(total_b)})을 {action} 하시겠습니까?",
+            self, self.tr("삭제 확인"),
+            self.tr("{0}개 파일 ({1})을 {2} 하시겠습니까?").format(
+                len(paths), _human(total_b), action,
+            ),
         )
         if ok != QMessageBox.Yes:
             return
         self.btn_trash.setEnabled(False)
         self.progress.setValue(0)
-        self.statusBar().showMessage(f"{action} 진행 중...")
+        self.statusBar().showMessage(self.tr("{0} 진행 중...").format(action))
         self.trash_ctrl.start(
             paths, dry_run=dry,
             cache=None if dry else self.state.cache(),
@@ -389,23 +400,27 @@ class MainWindow(QMainWindow):
         if total > 0:
             self.progress.setValue(int(100 * idx / total))
         name = Path(current).name if current else ""
-        self.statusBar().showMessage(f"삭제 {idx}/{total} · {name}")
+        self.statusBar().showMessage(
+            self.tr("삭제 {0}/{1} · {2}").format(idx, total, name))
 
     def _on_trash_done(self, succeeded, failed):
         self.btn_trash.setEnabled(True)
         self.progress.setValue(100)
         if self.state.dry_run():
             QMessageBox.information(
-                self, "드라이런 완료",
-                f"{len(succeeded)}개 파일이 휴지통으로 이동될 예정입니다.\n"
-                "(실제로는 이동되지 않음)",
+                self, self.tr("드라이런 완료"),
+                self.tr("{0}개 파일이 휴지통으로 이동될 예정입니다.\n"
+                        "(실제로는 이동되지 않음)").format(len(succeeded)),
             )
-            self.statusBar().showMessage(f"드라이런 완료 · {len(succeeded)}개")
+            self.statusBar().showMessage(
+                self.tr("드라이런 완료 · {0}개").format(len(succeeded)))
             return
         if failed:
             preview = "\n".join(f"- {Path(p).name}: {e}" for p, e in failed[:8])
-            more = f"\n... 외 {len(failed)-8}개" if len(failed) > 8 else ""
-            QMessageBox.critical(self, "삭제 일부 실패", f"{preview}{more}")
+            more = (self.tr("\n... 외 {0}개").format(len(failed) - 8)
+                    if len(failed) > 8 else "")
+            QMessageBox.critical(
+                self, self.tr("삭제 일부 실패"), f"{preview}{more}")
 
         succeeded_set = {str(Path(p)) for p in succeeded}
         new_groups: list[DuplicateGroup] = []
@@ -417,14 +432,16 @@ class MainWindow(QMainWindow):
         self.model.set_groups(new_groups)
 
         self.statusBar().showMessage(
-            f"휴지통 이동 완료 · {len(succeeded)}개 (실패 {len(failed)}개)"
+            self.tr("휴지통 이동 완료 · {0}개 (실패 {1}개)").format(
+                len(succeeded), len(failed),
+            )
         )
 
     def _on_trash_error(self, msg: str):
         self.btn_trash.setEnabled(True)
         self.progress.setValue(0)
-        QMessageBox.critical(self, "삭제 오류", msg)
-        self.statusBar().showMessage(f"오류: {msg}")
+        QMessageBox.critical(self, self.tr("삭제 오류"), msg)
+        self.statusBar().showMessage(self.tr("오류: {0}").format(msg))
 
     def _on_open_settings(self):
         dlg = SettingsDialog(self.state, parent=self)

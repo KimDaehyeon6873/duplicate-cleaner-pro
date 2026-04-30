@@ -1,6 +1,46 @@
-# Duplicate Cleaner Pro v3.2
+# Duplicate Cleaner Pro
 
-## 🚀 고성능 중복 파일 제거 프로그램 (Tkinter GUI)
+> 고성능·다중 플랫폼 중복 파일 정리 도구. **Tk** 프론트엔드(현 안정) 또는 **Qt** 프론트엔드(v3) 선택 가능.
+> 100K+ 파일 가상화, OneDrive placeholder 자동 차단, PHash 시각적 dedup, 휴지통 + Undo, 드라이런.
+
+[![Build](https://github.com/KimDaehyeon6873/duplicate-cleaner-pro/actions/workflows/build.yml/badge.svg)](https://github.com/KimDaehyeon6873/duplicate-cleaner-pro/actions/workflows/build.yml)
+
+## ⚡ Quick Start
+
+```bash
+git clone https://github.com/KimDaehyeon6873/duplicate-cleaner-pro
+cd duplicate-cleaner-pro
+
+# 옵션 A — Tk 프론트엔드 (안정, 가벼움)
+pip install -r requirements.txt
+python duplicate_cleaner_pro.py
+
+# 옵션 B — Qt 프론트엔드 (v3, 가상화 테이블 + 다크모드 + i18n)
+pip install -e ".[qt]"
+duplicate-cleaner-pro-qt
+```
+
+또는 빌드된 바이너리 [Releases](https://github.com/KimDaehyeon6873/duplicate-cleaner-pro/releases) 페이지에서:
+- macOS: `.dmg` (서명·노타리이즈 완료)
+- Windows: `.exe` 인스톨러
+- Linux: `.AppImage`
+
+## 📷 스크린샷
+
+> 스크린샷/데모 GIF 위치 (TODO — 실제 빌드 후 추가):
+> - `docs/screenshots/qt_dark.png` — Qt 다크모드
+> - `docs/screenshots/tk_sv.png` — Tk + sv-ttk 다크
+> - `docs/demo.gif` — 스캔 → 결과 → 휴지통 시연
+
+## 📚 문서
+
+- [LICENSING](docs/LICENSING.md) — LGPL 컴플라이언스 체크리스트 (Qt 빌드)
+- [PRIVACY](docs/PRIVACY.md) — 개인정보 처리방침 (외부 전송 없음)
+- [Changelog](#-발견된-문제점-및-업데이트-내역) — v1 → v3.2
+
+---
+
+## 🚀 상세 — 고성능 중복 파일 제거 프로그램 (Tk + Qt)
 
 ---
 
