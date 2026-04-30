@@ -440,6 +440,10 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setOrganizationName(ORG)
     app.setApplicationName(APP)
+
+    from .i18n import install_translators
+    app._translators = install_translators(app)
+
     win = MainWindow()
     win.show()
     return app.exec()

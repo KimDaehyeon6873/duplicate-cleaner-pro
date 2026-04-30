@@ -1,4 +1,4 @@
-# Duplicate Cleaner Pro v3
+# Duplicate Cleaner Pro v3.2
 
 ## 🚀 고성능 중복 파일 제거 프로그램 (Tkinter GUI)
 
@@ -108,15 +108,58 @@ uv run duplicate_cleaner_pro.py     # 또는 duplicate_cleaner_qt.py
 * [x] **(v2)** 안전한 전체 드라이브 스캔 — 보호 경로 화이트리스트 + 드라이런 + macOS FDA 가이드
 * [x] **(v2.3)** 다크모드 전환 — sv-ttk 통합
 * [x] **(v3)** PySide6 가상화 테이블 + 풀 UI 마이그레이션 — `qt/` 패키지 풀 기능 완성
-* [ ] **(v3.1)** 한국어/영어 i18n (Qt Linguist)
-* [ ] **(v3.1)** 썸네일 delegate (PHash 결과 시각 비교)
-* [ ] **(v3.2)** PyInstaller/Nuitka 빌드 + macOS 코드사이닝 자동화
+* [x] **(v3.1)** Qt Linguist i18n 프레임워크 (영/일 시작 번역)
+* [x] **(v3.2)** PyInstaller spec + 빌드 스크립트 + macOS/Windows 사이닝 + GH Actions CI
+* [ ] **(v3.3)** 썸네일 delegate (PHash 결과 시각 비교)
+* [ ] **(v3.3)** Nuitka 빌드 옵션 (PyInstaller 대안, 시작속도 ↑)
 * [ ] **(v4)** CLIP/OpenCLIP + FAISS 의미 기반 이미지 dedup
 * [ ] **(v4)** 포맷-크로스 dedup (.docx ↔ .pdf ↔ .epub)
 
 ---
 
 ## ☠️ **발견된 문제점 및 업데이트 내역**
+
+### v3.2 (2026/04/30) — 빌드 자동화 (PyInstaller + 코드사이닝 + CI)
+
+크로스플랫폼 빌드 + 사이닝/노타라이즈 + GitHub Actions matrix CI.
+
+**PyInstaller spec 파일**
+* `build/dcp_qt.spec` — Qt 프론트엔드 (`--onedir`, LGPL 컴플라이언스 위해 동적 링크 유지). macOS `.app` BUNDLE에 NS*UsageDescription Info.plist 포함
+* `build/dcp_tk.spec` — Tk 프론트엔드 (sv-ttk + darkdetect 포함, PySide6 제외)
+
+**플랫폼별 빌드 스크립트**
+* `build/build_macos.sh` — `FRONTEND=qt|tk` + 옵션 `SIGN_IDENTITY` + `NOTARY_PROFILE` 환경변수. PyInstaller → codesign --options=runtime --timestamp --deep → create-dmg(또는 hdiutil) → notarytool submit + stapler staple
+* `build/build_windows.ps1` — `$env:FRONTEND` + 옵션 `$env:SIGN_THUMBPRINT`. PyInstaller → signtool sign /sha1 ... /tr timestamp /td SHA256
+* `build/build_linux.sh` — PyInstaller → AppDir 구성 → appimagetool
+
+**CI**
+* `.github/workflows/build.yml` — Ubuntu/macOS/Windows × Qt/Tk = 6잡 matrix. 태그 푸시 또는 수동 디스패치 시 빌드, 아티팩트 14일 보관
+
+**사이닝/노타라이즈 사전요건**
+* macOS: Apple Developer ID Application 인증서 + `xcrun notarytool store-credentials AC_NOTARY` (1회)
+* Windows: 현대 권장 = **Azure Trusted Signing** (월 ~$10, HSM 불필요). EV 인증서의 SmartScreen 즉시 우회는 2024년부로 폐지됨 — 평판 누적 전략 필요
+
+### v3.1 (2026/04/30) — i18n 프레임워크 (Qt Linguist)
+
+`tr()` 마크업의 점진적 적용을 위한 인프라 + 영/일 번역 시작.
+
+* `qt/i18n.py` — `install_translators(app)`: `QLocale` 자동 감지 + Qt 자체(`qtbase_*.qm`) + 앱(`dcp_*.qm`) 번역 자동 적재. 반환 리스트 strong-ref 유지 필수(QT의 [악명 높은 GC 트랩](https://doc.qt.io/qt-6/qcoreapplication.html#installTranslator) — translator 객체가 GC되면 silent fail)
+* `translations/dcp.pro` — Qt Linguist 프로젝트 (소스 = Korean, 타겟 = en/ja)
+* `translations/dcp_en.ts` + `translations/dcp_ja.ts` — 시작 번역 (수십 개 핵심 문자열)
+* `scripts/lupdate.sh` — `pyside6-lupdate translations/dcp.pro` 래퍼
+* `scripts/lrelease.sh` — `.ts` → `.qm` 컴파일 일괄 처리
+* `qt/app.py main()` — 앱 시작 시 `install_translators(app)` 호출, 결과를 `app._translators`에 보관(GC 방어)
+
+**번역 워크플로**
+```bash
+# 코드 변경 후
+./scripts/lupdate.sh                              # 새 문자열 추출
+pyside6-linguist translations/dcp_en.ts          # Linguist GUI 번역
+./scripts/lrelease.sh                             # .qm 컴파일
+duplicate-cleaner-pro-qt                          # 자동 적용 확인
+```
+
+**범위 명시**: `tr()` 마크업이 코드 전반에 점진적으로 적용 중. 미마크업 문자열은 한국어로 표시. v3.1 시점에서 핵심 메뉴/버튼/상태바 위주.
 
 ### v3 (2026/04/29) — PySide6 풀 기능 (Phase 4B 완성)
 
