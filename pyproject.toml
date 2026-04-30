@@ -1,0 +1,42 @@
+[project]
+name = "duplicate-cleaner-pro"
+version = "2.0.0"
+description = "고성능 중복 파일 클리너 (Tkinter GUI) — v2 modernization"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "bookend", email = "bookend.dev@gmail.com" }]
+
+dependencies = [
+    "send2trash>=1.8.3",
+    "xxhash>=3.5.0",
+    "sv-ttk>=2.6.0",
+    "darkdetect>=0.8.0",
+]
+
+[project.optional-dependencies]
+fast = ["blake3>=1.0.0"]
+perceptual = ["imagehash>=4.3.2", "Pillow>=10.4.0"]
+qt = ["PySide6>=6.7.0"]
+dev = ["pytest>=8.0.0", "ruff>=0.6.0"]
+build = ["nuitka>=2.4.0"]
+
+[project.scripts]
+duplicate-cleaner-pro = "duplicate_cleaner_pro:main"
+duplicate-cleaner-pro-qt = "qt.app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["qt"]
+include = ["duplicate_cleaner_pro.py", "dcp_core.py", "duplicate_cleaner_qt.py"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
