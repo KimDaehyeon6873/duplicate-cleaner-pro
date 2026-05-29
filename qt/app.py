@@ -42,11 +42,12 @@ from .workers import ScanController, TrashController
 
 
 def _human(n: int) -> str:
+    value = float(n)
     for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1024:
-            return f"{n:.2f} {unit}"
-        n /= 1024
-    return f"{n:.2f} PB"
+        if value < 1024:
+            return f"{value:.2f} {unit}"
+        value /= 1024
+    return f"{value:.2f} PB"
 
 
 class MainWindow(QMainWindow):
