@@ -54,12 +54,12 @@ homebrew-tap/
 
 사용자는 `brew tap <owner>/tap`으로 등록합니다. Homebrew는 `homebrew-` prefix를 제거해서 `KimDaehyeon6873/homebrew-tap` repo를 `KimDaehyeon6873/tap`으로 사용할 수 있습니다.
 
-## Tk cask 템플릿
+## Tk cask
 
 ```ruby
 cask "duplicate-cleaner-pro" do
   version "2.1.0"
-  sha256 "REPLACE_WITH_SHA256"
+  sha256 "ec72103a99901c143f568c34e9de5f7903238e49af7ff6c0ee2039192a1573f9"
 
   url "https://github.com/KimDaehyeon6873/duplicate-cleaner-pro/releases/download/v#{version}/DuplicateCleanerPro.dmg",
       verified: "github.com/KimDaehyeon6873/duplicate-cleaner-pro/"
@@ -89,12 +89,12 @@ cask "duplicate-cleaner-pro" do
 end
 ```
 
-## Qt cask 템플릿
+## Qt cask
 
 ```ruby
 cask "duplicate-cleaner-pro-qt" do
   version "2.1.0"
-  sha256 "REPLACE_WITH_SHA256"
+  sha256 "a43b9b0aaff4083f9f945493edbbe2e6c1b7e79d584e0b593baa8061682c1154"
 
   url "https://github.com/KimDaehyeon6873/duplicate-cleaner-pro/releases/download/v#{version}/DuplicateCleanerProQt.dmg",
       verified: "github.com/KimDaehyeon6873/duplicate-cleaner-pro/"
@@ -123,7 +123,7 @@ cask "duplicate-cleaner-pro-qt" do
 end
 ```
 
-위 cask 파일들은 tap에 그대로 복사하는 최종 파일이 아니라 릴리즈마다 `version`과 `sha256`을 바꿔야 하는 템플릿입니다. `REPLACE_WITH_SHA256` 상태로는 `brew install --cask`가 실패합니다.
+위 cask 파일들은 현재 `v2.1.0` 릴리즈 기준으로 tap에 그대로 복사할 수 있습니다. 다음 릴리즈부터는 새 tag와 DMG checksum에 맞게 `version`과 `sha256`을 갱신해야 합니다.
 
 `zap`은 사용자가 `brew uninstall --zap --cask ...`를 실행할 때만 적용됩니다. 해시 캐시에는 Undo 기록도 들어 있으므로, 기본 uninstall에서는 삭제하지 않고 `zap`에만 둡니다.
 

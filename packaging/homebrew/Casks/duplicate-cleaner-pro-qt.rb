@@ -1,7 +1,7 @@
-# Template: replace version and sha256 before copying into the Homebrew tap.
+# Current cask: copy into the Homebrew tap for the packaged release.
 cask "duplicate-cleaner-pro-qt" do
   version "2.1.0"
-  sha256 "REPLACE_WITH_SHA256"
+  sha256 "a43b9b0aaff4083f9f945493edbbe2e6c1b7e79d584e0b593baa8061682c1154"
 
   url "https://github.com/KimDaehyeon6873/duplicate-cleaner-pro/releases/download/v#{version}/DuplicateCleanerProQt.dmg",
       verified: "github.com/KimDaehyeon6873/duplicate-cleaner-pro/"
