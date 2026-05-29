@@ -17,28 +17,71 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     name: lint (ruff + mypy)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fail-on-severity: high
       - uses: actions/setup-python@v5
         with: { python-version: '3.12', cache: pip }
       - run: pip install ruff mypy
       - run: ruff check .
-      - run: mypy dcp_core.py qt/ || true
+      # mypy failures are surfaced (red console output) but do not block the build
+      # yet — incremental strict typing is a follow-up. Removing `continue-on-error`
+      # is the next step once the existing baseline is clean.
+      - run: mypy dcp_core.py qt/
         continue-on-error: true
 
-  build:
+  test:
     needs: lint
+    name: test (linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: pip }
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[fast,perceptual,dev]'
+      - name: Run pytest
+        run: pytest -q
+
+
+  build-matrix:
+    name: prepare build matrix
+    runs-on: ubuntu-latest
+    outputs:
+      frontends: ${{ steps.frontends.outputs.frontends }}
+    steps:
+      - id: frontends
+        shell: bash
+        run: |
+          case "${{ github.event_name == 'workflow_dispatch' && inputs.frontend || 'both' }}" in
+            qt) echo 'frontends=["qt"]' >> "$GITHUB_OUTPUT" ;;
+            tk) echo 'frontends=["tk"]' >> "$GITHUB_OUTPUT" ;;
+            both) echo 'frontends=["qt","tk"]' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'frontends=["qt","tk"]' >> "$GITHUB_OUTPUT" ;;
+          esac
+
+  build:
+    needs: [lint, test, build-matrix]
     name: ${{ matrix.os }} / ${{ matrix.frontend }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        frontend: [qt, tk]
+        frontend: ${{ fromJSON(needs.build-matrix.outputs.frontends) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -49,13 +92,21 @@ jobs:
 
       - name: Install deps
         shell: bash
+        env:
+          FRONTEND: ${{ matrix.frontend }}
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
           pip install pyinstaller
-          if [ "${{ matrix.frontend }}" = "qt" ]; then
-              pip install -e ".[qt]"
+          if [ "$FRONTEND" = "qt" ]; then
+              pip install -e '.[fast,perceptual,qt]'
+          else
+              pip install -e '.[fast,perceptual]'
           fi
+
+      - name: Install macOS DMG tooling
+        if: runner.os == 'macOS'
+        shell: bash
+        run: brew install create-dmg
 
       - name: Compile translations
         if: matrix.frontend == 'qt'
@@ -87,16 +138,78 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          python -c "import dcp_core; print('core OK')"
+          # Verify the public API surface that both frontends import. If a future
+          # `dcp_core/` package split breaks `__init__.py` re-exports or PyInstaller
+          # misses a hidden import, this line will catch it before users do.
+          python -c "from dcp_core import HashAlgo, HashCache, ScanConfig, find_duplicates, delete_to_trash_batch, ProtectedPaths, DuplicateGroup; print('core API OK')"
           python -c "import ast; ast.parse(open('duplicate_cleaner_pro.py').read())"
+
+      - name: Package archives (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          FRONTEND: ${{ matrix.frontend }}
+          RUNNER_OS_NAME: ${{ runner.os }}
+        run: |
+          set -euo pipefail
+          if [ "$FRONTEND" = "qt" ]; then
+            APP_NAME="DuplicateCleanerProQt"
+          else
+            APP_NAME="DuplicateCleanerPro"
+          fi
+          PREFIX="dcp-${FRONTEND}-${RUNNER_OS_NAME}"
+          if [ "$RUNNER_OS_NAME" = "macOS" ] && [ -d "dist/${APP_NAME}.app" ]; then
+            (cd dist && zip -qry "${PREFIX}.app.zip" "${APP_NAME}.app")
+          fi
+          if [ "$RUNNER_OS_NAME" = "Linux" ] && [ -d "dist/${APP_NAME}" ]; then
+            tar -czf "dist/${PREFIX}.tar.gz" -C dist "${APP_NAME}"
+          fi
+          (cd dist && shasum -a 256 *.dmg *.zip *.tar.gz 2>/dev/null > "${PREFIX}.sha256" || true)
+
+      - name: Package archives (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          FRONTEND: ${{ matrix.frontend }}
+        run: |
+          $appName = if ($env:FRONTEND -eq "qt") { "DuplicateCleanerProQt" } else { "DuplicateCleanerPro" }
+          $prefix = "dcp-$env:FRONTEND-Windows"
+          Compress-Archive -Path "dist/$appName" -DestinationPath "dist/$prefix.zip" -Force
+          Get-FileHash "dist/$prefix.zip" -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $prefix.zip" } |
+            Set-Content "dist/$prefix.sha256"
 
       - uses: actions/upload-artifact@v4
         with:
           name: dcp-${{ matrix.frontend }}-${{ runner.os }}
           path: |
             dist/*.dmg
-            dist/*.AppImage
-            dist/DuplicateCleanerPro*/
-            dist/DuplicateCleanerProQt*/
-          if-no-files-found: ignore
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
           retention-days: 14
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release-artifacts/*.dmg
+            release-artifacts/*.zip
+            release-artifacts/*.tar.gz
+            release-artifacts/*.sha256
