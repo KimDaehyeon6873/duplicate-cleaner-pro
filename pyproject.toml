@@ -1,0 +1,85 @@
+[project]
+name = "duplicate-cleaner-pro"
+version = "2.1.0"
+description = "고성능 중복 파일 클리너 (Tkinter GUI) — v2 modernization"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "bookend", email = "bookend.dev@gmail.com" }]
+
+dependencies = [
+    "send2trash>=1.8.3",
+    "xxhash>=3.5.0",
+    "sv-ttk>=2.6.0",
+    "darkdetect>=0.8.0",
+]
+
+[project.optional-dependencies]
+fast = ["blake3>=1.0.0"]
+perceptual = ["imagehash>=4.3.2", "Pillow>=10.4.0"]
+qt = ["PySide6>=6.7.0"]
+dev = ["pytest>=8.0.0", "ruff>=0.6.0"]
+build = ["nuitka>=2.4.0"]
+
+[project.scripts]
+duplicate-cleaner-pro = "duplicate_cleaner_pro:main"
+duplicate-cleaner-pro-qt = "qt.app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["qt"]
+include = ["duplicate_cleaner_pro.py", "dcp_core.py", "duplicate_cleaner_qt.py"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+extend-exclude = ["build/build_*", "dist", "translations/*.ts"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W",
+    "I",
+    "B",
+    "UP",
+    "SIM",
+    "RUF",
+]
+ignore = ["E501", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+# Existing UI files predate the stricter ruff gate. Keep CI focused on
+# functional regressions while legacy formatting is cleaned up separately.
+"duplicate_cleaner_pro.py" = [
+    "E402", "E702", "E731", "F401", "F841", "I001",
+    "RUF100", "SIM102", "SIM103", "SIM105", "UP015",
+]
+"qt/*.py" = [
+    "B008", "E401", "E702", "F401", "I001",
+    "SIM105", "SIM108", "UP045",
+]
+"qt/dialogs/*.py" = [
+    "B008", "E702", "F401", "I001", "RUF100", "SIM105", "UP045",
+]
+"dcp_core.py" = [
+    "SIM103", "SIM109", "SIM110", "SIM117", "UP035", "UP037", "UP045",
+]
+"build/*.spec" = ["F821"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = true
+exclude = ["build/", "dist/", "translations/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-q --strict-markers"
+markers = [
+    "windows: Windows-only test",
+    "macos: macOS-only test",
+    "linux: Linux-only test",
+]
