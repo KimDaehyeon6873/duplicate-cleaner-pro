@@ -32,11 +32,11 @@ import sys
 import threading
 import time
 from collections import defaultdict
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, Optional
+from typing import Any, Callable, Iterable, Iterator, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +119,53 @@ def _worker_hash_prefix(args: tuple[str, str, int]) -> tuple[str, Optional[str],
         return (path, hash_file_prefix(path, HashAlgo(algo_name), n=n), None)
     except Exception as e:
         return (path, None, f"{type(e).__name__}: {e}")
+
+
+def _bounded_worker_results(
+    pool: ProcessPoolExecutor,
+    worker: Callable[[Any], tuple[str, Optional[str], Optional[str]]],
+    jobs: Iterable[tuple[FileEntry, Any]],
+    *,
+    max_inflight: int,
+    stop_evt: Optional[threading.Event] = None,
+) -> Iterator[tuple[FileEntry, tuple[str, Optional[str], Optional[str]]]]:
+    """Yield process-pool results while bounding queued Future objects.
+
+    The old scanner submitted every candidate at once, which can allocate
+    hundreds of thousands of Future objects for large same-size buckets. This
+    sliding window keeps memory proportional to worker count while preserving
+    per-file progress and cancellation checks.
+    """
+    job_iter = iter(jobs)
+    in_flight: dict[Any, FileEntry] = {}
+
+    def top_up() -> None:
+        while len(in_flight) < max_inflight:
+            try:
+                fe, args = next(job_iter)
+            except StopIteration:
+                return
+            in_flight[pool.submit(worker, args)] = fe
+
+    top_up()
+    try:
+        while in_flight:
+            _check_cancel(stop_evt)
+            done, _ = wait(in_flight, timeout=0.25, return_when=FIRST_COMPLETED)
+            if not done:
+                continue
+            for fut in done:
+                fe = in_flight.pop(fut)
+                try:
+                    result = fut.result()
+                except Exception as e:
+                    result = (fe.path, None, f"{type(e).__name__}: {e}")
+                yield fe, result
+                top_up()
+    except ScanCanceled:
+        for fut in in_flight:
+            fut.cancel()
+        raise
 
 
 # ─────────────────────────────── SQLite cache ───────────────────────────────
@@ -1010,6 +1057,8 @@ def find_duplicates(
     own_pool = pool is None
     if own_pool:
         pool = ProcessPoolExecutor(max_workers=cfg.workers, initializer=_worker_init)
+    assert pool is not None
+    max_inflight = max(1, cfg.workers * 4)
 
     final_groups: dict[str, list[FileEntry]] = defaultdict(list)
 
@@ -1029,19 +1078,13 @@ def find_duplicates(
             pending = list(entries)
 
         if pending:
-            futures = {
-                pool.submit(_worker_hash_full, (fe.path, cfg.algo.value)): fe
-                for fe in pending
-            }
             try:
-                from concurrent.futures import as_completed
-                for fut in as_completed(futures):
-                    fe = futures[fut]
+                jobs = ((fe, (fe.path, cfg.algo.value)) for fe in pending)
+                for fe, (_, h, err) in _bounded_worker_results(
+                    pool, _worker_hash_full, jobs,
+                    max_inflight=max_inflight, stop_evt=stop_evt,
+                ):
                     _check_cancel(stop_evt)
-                    try:
-                        _, h, err = fut.result()
-                    except Exception as e:
-                        h, err = None, str(e)
                     progress.files_hashed += 1
                     if err or h is None:
                         logger.warning("full-hash 실패 %s: %s", fe.path, err)
@@ -1053,9 +1096,6 @@ def find_duplicates(
                     if progress.files_hashed % 50 == 0:
                         emit()
             except ScanCanceled:
-                # 미완 future 취소 시도
-                for fut in futures:
-                    fut.cancel()
                 raise
         return groups
 
@@ -1085,18 +1125,12 @@ def find_duplicates(
                     pending = list(entries)
 
                 if pending:
-                    futures = {
-                        pool.submit(_worker_hash_prefix, (fe.path, cfg.algo.value, PREFIX_BYTES)): fe
-                        for fe in pending
-                    }
-                    from concurrent.futures import as_completed
-                    for fut in as_completed(futures):
-                        fe = futures[fut]
+                    jobs = ((fe, (fe.path, cfg.algo.value, PREFIX_BYTES)) for fe in pending)
+                    for fe, (_, ph, err) in _bounded_worker_results(
+                        pool, _worker_hash_prefix, jobs,
+                        max_inflight=max_inflight, stop_evt=stop_evt,
+                    ):
                         _check_cancel(stop_evt)
-                        try:
-                            _, ph, err = fut.result()
-                        except Exception as e:
-                            ph, err = None, str(e)
                         if err or ph is None:
                             logger.warning("prefix-hash 실패 %s: %s", fe.path, err)
                             continue
@@ -1111,7 +1145,7 @@ def find_duplicates(
 
                 # 동일 prefix 후보군만 풀 해시
                 progress.phase = "hash"
-                for ph, bucket in pre_buckets.items():
+                for _ph, bucket in pre_buckets.items():
                     if len(bucket) <= 1:
                         # 단축평가 ✓ 풀 해시 회피
                         progress.files_hashed += len(bucket)
@@ -1157,6 +1191,83 @@ _IMAGE_EXTS = {
     ".jpg", ".jpeg", ".png", ".gif", ".bmp",
     ".tif", ".tiff", ".webp", ".heic", ".heif",
 }
+
+
+class _BKTree:
+    """Tiny BK-tree for Hamming-distance range queries over integer hashes."""
+
+    def __init__(self):
+        self._root: Optional[tuple[tuple[int, int], dict[int, Any]]] = None
+
+    @staticmethod
+    def _distance(a: tuple[int, int], b: tuple[int, int]) -> int:
+        return (a[0] ^ b[0]).bit_count()
+
+    def add(self, item: tuple[int, int]) -> None:
+        if self._root is None:
+            self._root = (item, {})
+            return
+        node = self._root
+        while True:
+            current, children = node
+            dist = self._distance(item, current)
+            child = children.get(dist)
+            if child is None:
+                children[dist] = (item, {})
+                return
+            node = child
+
+    def query(self, item: tuple[int, int], threshold: int) -> Iterator[tuple[int, int]]:
+        if self._root is None:
+            return
+        stack = [self._root]
+        while stack:
+            current, children = stack.pop()
+            dist = self._distance(item, current)
+            if dist <= threshold:
+                yield current
+            lo = dist - threshold
+            hi = dist + threshold
+            stack.extend(child for edge, child in children.items() if lo <= edge <= hi)
+
+
+def _cluster_similar_hashes(
+    hash_values: list[int],
+    threshold: int,
+    stop_evt: Optional[threading.Event] = None,
+) -> dict[int, list[int]]:
+    """Cluster perceptual hashes using BK-tree range search + union-find."""
+    parent = list(range(len(hash_values)))
+    size = [1] * len(hash_values)
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra == rb:
+            return
+        if size[ra] < size[rb]:
+            ra, rb = rb, ra
+        parent[rb] = ra
+        size[ra] += size[rb]
+
+    tree = _BKTree()
+    for idx, hash_int in enumerate(hash_values):
+        if idx % 100 == 0:
+            _check_cancel(stop_evt)
+        item = (hash_int, idx)
+        for _, other_idx in tree.query(item, threshold):
+            union(idx, other_idx)
+        tree.add(item)
+
+    clusters: dict[int, list[int]] = defaultdict(list)
+    for idx in range(len(hash_values)):
+        clusters[find(idx)].append(idx)
+    return clusters
 
 
 def find_perceptual_image_duplicates(
@@ -1222,51 +1333,31 @@ def find_perceptual_image_duplicates(
             logger.warning("PHash 실패 %s: %s", p, e)
             return None
 
-    hashes: list[tuple[FileEntry, object]] = []
+    hashes: list[tuple[FileEntry, object, int]] = []
     with ThreadPoolExecutor(max_workers=cfg.workers) as ex:
         for fe, h in zip(
             image_entries,
             ex.map(_phash_one, [fe.path for fe in image_entries]),
+            strict=False,
         ):
             _check_cancel(stop_evt)
             if h is not None:
-                hashes.append((fe, h))
+                hashes.append((fe, h, int(str(h), 16)))
             progress.files_hashed += 1
             if progress.files_hashed % 50 == 0:
                 emit()
 
-    # Union-Find 클러스터링 (n^2; 수천 장까지 OK, 그 이상은 BK-tree 권장)
-    n = len(hashes)
-    parent = list(range(n))
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    def union(a, b):
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[ra] = rb
-
-    for i in range(n):
-        if i % 100 == 0:
-            _check_cancel(stop_evt)
-        hi = hashes[i][1]
-        for j in range(i + 1, n):
-            if hi - hashes[j][1] <= threshold:
-                union(i, j)
-
-    cluster: dict[int, list[FileEntry]] = defaultdict(list)
-    for i in range(n):
-        cluster[find(i)].append(hashes[i][0])
+    # BK-tree range search avoids the previous O(n²) all-pairs cliff.
+    hash_ints = [h for _, _, h in hashes]
+    cluster_indices = _cluster_similar_hashes(hash_ints, threshold, stop_evt)
 
     out: list[DuplicateGroup] = []
-    for k, lst in cluster.items():
-        if len(lst) > 1:
+    for indices in cluster_indices.values():
+        if len(indices) > 1:
+            representative = indices[0]
+            lst = [hashes[i][0] for i in indices]
             out.append(DuplicateGroup(
-                key=f"phash:{str(hashes[k][1])}",
+                key=f"phash:{hashes[representative][1]!s}",
                 paths=[fe.path for fe in lst],
                 size=max(fe.size for fe in lst),
             ))
@@ -1298,10 +1389,7 @@ def delete_to_trash_batch(
     total = len(paths_list)
     succeeded: list[str] = []
     failed: list[tuple[str, str]] = []
-
-    if cache and not dry_run and paths_list:
-        bid = batch_id or f"batch-{int(time.time() * 1000)}"
-        cache.record_deletions([Path(p) for p in paths_list], bid)
+    bid = batch_id or f"batch-{int(time.time() * 1000)}"
 
     send2trash_fn = None
     if not dry_run:
@@ -1319,10 +1407,15 @@ def delete_to_trash_batch(
             if dry_run:
                 logger.info("[DRY-RUN] would trash: %s", p)
             else:
+                assert send2trash_fn is not None
                 send2trash_fn(p)
             succeeded.append(p)
         except Exception as e:
             failed.append((p, f"{type(e).__name__}: {e}"))
+
+    # Record only files actually trashed — undoing a never-trashed file would fail.
+    if cache and not dry_run and succeeded:
+        cache.record_deletions([Path(p) for p in succeeded], bid)
 
     if progress_cb:
         progress_cb(total, total, None)
